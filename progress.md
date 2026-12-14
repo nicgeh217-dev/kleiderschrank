@@ -9,3 +9,4 @@ Task 4: Ruling: downscale wird von der UI vor analyzeGarment/planPacking aufgeru
 Task 4: complete (vitest run -> 23/23)
 Task 5: Ruling: makeCutout wirft bei Fehler (kein stiller Fallback); die UI faengt ab und nutzt das Originalfoto mit Hinweis — Plantext war widerspruechlich
 Task 5-8: code complete, tsc clean, vitest 23/23; browser check pending
+Task 9: complete (build ok, vitest 23/23). Final review: self-review (no agent spawned, user did not ask)
