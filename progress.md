@@ -4,3 +4,5 @@ Ruling: Branch feature/wardrobe-packing in neuem Repo kleiderschrank — Regel n
 Pre-flight: T3->T1 (Item,Suitcase,Category), T4->T3 (parsePlan,buildPlanPrompt), T5->T4 (downscale), T6/7/8->T2: Typen passen
 Task 1: complete (tests: vitest run -> 7/7)
 Task 2: complete (vitest run -> 11/11)
+Task 3: complete (vitest run -> 17/17)
+Task 4: Ruling: downscale wird von der UI vor analyzeGarment/planPacking aufgerufen (Canvas nicht in Node testbar); Funktionen nehmen optionalen settings-Parameter statt localStorage-Zwang — Kosten: UI muss downscale nicht vergessen
