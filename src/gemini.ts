@@ -1,5 +1,5 @@
 import { blobToBase64 } from './blob';
-import { buildPlanPrompt, parsePlan, type PackPlan } from './plan';
+import { buildPlanPrompt, parsePlan, parseSuggestion, type PackPlan, type Suggestion } from './plan';
 import type { Category, Dims, Item, Suitcase } from './types';
 
 export interface Settings { apiKey: string; model: string }
@@ -83,4 +83,13 @@ Antworte mit JSON: {"name": string, "inner": {"w": number, "d": number, "h": num
     throw new Error('Gemini-Antwort unvollständig: bitte Werte manuell eintragen.');
   }
   return g as SuitcaseGuess;
+}
+
+export async function suggestItems(items: Item[], trip: { destination: string; days: number; notes?: string }, s: Settings = getSettings()): Promise<Suggestion> {
+  const list = items.map(i => `- id=${i.id}; ${i.name}${i.brand ? ` (${i.brand})` : ''}; ${i.category}; ${i.weightG} g`).join('\n');
+  const prompt = `Plane die Kleidung für eine Reise: Ziel ${trip.destination || 'unbekannt'}, ${trip.days} Tage${trip.notes ? `, Hinweise: ${trip.notes}` : ''}. Berücksichtige das typische Wetter zur Reisezeit, nutze nur Teile aus dieser Liste und packe sparsam (kombinierbar, Wäsche nach ca. 5-7 Tagen).
+Schrank:
+${list}
+Antworte nur mit JSON: {"itemIds": string[], "reason": string}`;
+  return parseSuggestion(await generate(prompt, [], s), items.map(i => i.id));
 }

@@ -47,3 +47,15 @@ export function parsePlan(raw: string, validItemIds: string[]): PackPlan {
   }
   return { summary: p.summary, steps: [...p.steps].sort((a, b) => a.order - b.order) };
 }
+
+export interface Suggestion { itemIds: string[]; reason: string }
+
+export function parseSuggestion(raw: string, validItemIds: string[]): Suggestion {
+  const text = raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  let d: Partial<Suggestion>;
+  try { d = JSON.parse(text); } catch { throw new Error('Vorschlag konnte nicht gelesen werden (kein gültiges JSON).'); }
+  const ok = new Set(validItemIds);
+  const ids = Array.isArray(d.itemIds) ? d.itemIds.filter(id => ok.has(id)) : [];
+  if (!ids.length) throw new Error('Vorschlag enthält keine Teile aus deinem Schrank.');
+  return { itemIds: ids, reason: typeof d.reason === 'string' ? d.reason : '' };
+}

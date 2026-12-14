@@ -1,7 +1,8 @@
 import { deleteList, listItems, listLists, listSuitcases, newId, saveList } from '../db';
 import { checkFit } from '../fit';
 import { FOLD_TECHNIQUES } from '../folds';
-import { planPacking } from '../gemini';
+import { planPacking, suggestItems } from '../gemini';
+import { distribute } from '../distribute';
 import type { PackPlan } from '../plan';
 import type { PackList } from '../types';
 import { field, fmtDims, fmtG, fmtNum, h, imgUrl } from './dom';
@@ -27,6 +28,20 @@ export async function mountPack(root: HTMLElement): Promise<void> {
   let plan: PackPlan | null = null;
   let checked: number[] = [];
   const result = h('div', {});
+  const distBox = h('div', {});
+  const dest = h('input', { type: 'text', placeholder: 'z. B. Lissabon im Mai' });
+  const days = h('input', { type: 'number', value: '5', min: '1' });
+  const notes = h('input', { type: 'text', placeholder: 'z. B. Geschäftstermin, Wandern (optional)' });
+  const tripMsg = h('p', { class: 'hint' });
+  const suggest = h('button', { onclick: async () => {
+    suggest.disabled = true; tripMsg.className = 'hint'; tripMsg.textContent = 'Vorschlag wird erstellt …';
+    try {
+      const r = await suggestItems(items, { destination: dest.value, days: Number(days.value) || 1, notes: notes.value });
+      picked.clear(); r.itemIds.forEach(id => picked.add(id));
+      paintTiles(); invalidate(); check(); tripMsg.textContent = r.reason;
+    } catch (e) { tripMsg.className = 'error'; tripMsg.textContent = (e as Error).message; }
+    suggest.disabled = false;
+  } }, 'Teile vorschlagen');
   const planBox = h('div', {});
   const chips = h('div', { class: 'chips' });
   const nameIn = h('input', { type: 'text', placeholder: 'z. B. Wochenende Berlin' });
@@ -34,7 +49,7 @@ export async function mountPack(root: HTMLElement): Promise<void> {
   const btn = h('button', { class: 'primary', disabled: true, onclick: makePlan }, 'Packplan erstellen');
   const delBtn = h('button', { class: 'danger', hidden: true, onclick: removeList }, 'Liste löschen');
 
-  const sel = h('select', { onchange: (e: Event) => { caseId = (e.target as HTMLSelectElement).value; invalidate(); check(); } },
+  const sel_ = h('select', { onchange: (e: Event) => { caseId = (e.target as HTMLSelectElement).value; invalidate(); check(); } },
     ...cases.map(c => h('option', { value: c.id }, c.name)));
   const tileEls = new Map<string, HTMLElement>();
   const tiles = h('div', { class: 'grid' }, ...items.map(i => {
@@ -48,8 +63,11 @@ export async function mountPack(root: HTMLElement): Promise<void> {
   }));
   root.replaceChildren(h('h2', {}, 'Packen'),
     h('p', { class: 'sub' }, 'Wähle Koffer und Teile, dann siehst du sofort, ob es passt'),
+    h('h3', {}, 'Reise'),
+    h('div', { class: 'row3', style: 'grid-template-columns:2fr 1fr' }, field('Ziel und Zeit', dest), field('Tage', days)),
+    field('Hinweise', notes), suggest, tripMsg,
     h('h3', {}, 'Gespeicherte Listen'), chips,
-    field('Koffer', sel), tiles, result,
+    field('Koffer', sel_), tiles, result, distBox,
     h('div', { class: 'actions' }, btn), planBox,
     h('h3', {}, 'Als Liste speichern'), field('Name', nameIn),
     h('div', { class: 'actions', style: 'margin-top:0' }, h('button', { onclick: saveCurrent }, 'Speichern'), delBtn), listMsg);
@@ -66,7 +84,7 @@ export async function mountPack(root: HTMLElement): Promise<void> {
   function invalidate() { plan = null; checked = []; planBox.replaceChildren(); }
   function loadList(l: PackList) {
     current = l; nameIn.value = l.name;
-    if (cases.some(c => c.id === l.suitcaseId)) { caseId = l.suitcaseId; sel.value = caseId; }
+    if (cases.some(c => c.id === l.suitcaseId)) { caseId = l.suitcaseId; sel_.value = caseId; }
     picked.clear(); for (const id of l.itemIds) if (tileEls.has(id)) picked.add(id);
     plan = l.plan ?? null; checked = [...l.checked];
     paintTiles(); paintChips(); check(); if (plan) renderPlan();
@@ -95,6 +113,7 @@ export async function mountPack(root: HTMLElement): Promise<void> {
     return { sc, sel, fit: checkFit(sel, sc) };
   }
   function check() {
+    distBox.replaceChildren();
     const { sel, fit } = currentFit();
     btn.disabled = !(sel.length && fit.fits);
     if (!sel.length) { result.replaceChildren(h('p', { class: 'hint' }, 'Noch keine Teile gewählt')); return; }
@@ -102,7 +121,17 @@ export async function mountPack(root: HTMLElement): Promise<void> {
       h('div', { class: 'gauge' }, gauge('Volumen', fit.volumeUsedCm3, fit.volumeAvailableCm3, 'cm³'),
         gauge('Gewicht inkl. Koffer', fit.weightG, fit.weightLimitG, 'g')),
       h('p', { class: 'verdict ' + (fit.fits ? 'ok' : 'bad') }, fit.fits ? 'Passt' : 'Passt so nicht'),
-      h('div', { class: 'problems' }, ...fit.problems.map(p => h('p', {}, p.message))));
+      h('div', { class: 'problems' }, ...fit.problems.map(p => h('p', {}, p.message))),
+      !fit.fits && cases.length > 1 ? h('div', { class: 'actions' }, h('button', { onclick: spread }, 'Auf alle Koffer verteilen')) : '');
+  }
+  function spread() {
+    const { sel } = currentFit();
+    const d = distribute(sel, cases);
+    distBox.replaceChildren(h('h3', {}, 'Verteilung'),
+      ...cases.map(c => { const mine = d.assignments.get(c.id)!; return h('div', { class: 'item-row' },
+        h('div', {}, h('div', { style: 'font-weight:500' }, c.name), h('div', { class: 'mono' }, mine.length ? mine.map(i => i.name).join(', ') : 'leer')),
+        mine.length ? h('button', { onclick: () => { caseId = c.id; sel_.value = c.id; picked.clear(); mine.forEach(i => picked.add(i.id)); paintTiles(); invalidate(); check(); } }, 'Wählen') : ''); }),
+      d.unplaced.length ? h('p', { class: 'error' }, `Passt in keinen Koffer: ${d.unplaced.map(i => i.name).join(', ')}`) : '');
   }
   function renderPlan() {
     if (!plan) return;
