@@ -2,25 +2,32 @@ import { deleteItem, listItems, newId, saveItem } from '../db';
 import { analyzeGarment, type GarmentGuess } from '../gemini';
 import { makeCutout } from '../cutout';
 import { downscale } from '../image';
-import { h, imgUrl, numInput } from './dom';
+import { field, fmtDims, fmtG, h, icon, imgUrl, numInput } from './dom';
 import type { Category, Item } from '../types';
 
-const CATS: [Category, string][] = [['top', 'Oberteil'], ['bottom', 'Hose'], ['outer', 'Jacke/Pullover'],
+const CATS: [Category, string][] = [['top', 'Oberteil'], ['bottom', 'Hose'], ['outer', 'Jacke oder Pullover'],
   ['shoes', 'Schuhe'], ['underwear', 'Unterwäsche'], ['accessory', 'Zubehör'], ['toiletry', 'Kosmetik'], ['other', 'Sonstiges']];
 
 export function mountCloset(root: HTMLElement): void {
   const status = h('p', { class: 'hint' });
   const grid = h('div', { class: 'grid' });
+  const count = h('p', { class: 'sub' });
   const file = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => onPick() });
   file.setAttribute('capture', 'environment');
-  root.replaceChildren(h('h2', {}, 'Schrank'),
-    h('button', { onclick: () => file.click() }, 'Teil hinzufügen'), file, status, grid);
+  root.replaceChildren(
+    h('div', { class: 'head' }, h('h2', {}, 'Schrank'),
+      h('button', { class: 'primary', onclick: () => file.click() }, icon('camera'), 'Teil hinzufügen')),
+    count, file, status, grid);
 
   async function refresh() {
     const items = await listItems();
-    grid.replaceChildren(...items.map(i => h('figure', { onclick: () => edit(i) },
-      h('img', { src: imgUrl(i.cutout), alt: i.name }), h('figcaption', {}, i.name + (i.estimated ? ' ~' : '')))));
-    if (!items.length) grid.replaceChildren(h('p', { class: 'hint' }, 'Noch nichts im Schrank.'));
+    count.textContent = items.length ? `${items.length} ${items.length === 1 ? 'Teil' : 'Teile'}` : '';
+    grid.replaceChildren(...items.map(i => h('figure', { class: 'tile', onclick: () => edit(i) },
+      h('div', { class: 'thumb' }, h('img', { src: imgUrl(i.cutout), alt: i.name })),
+      h('div', { class: 'name' }, i.name),
+      h('div', { class: 'mono' }, fmtDims(i.foldedDims)),
+      h('div', { class: 'mono' }, `${fmtG(i.weightG)}${i.estimated ? ' · geschätzt' : ''}`))));
+    if (!items.length) grid.replaceChildren(h('div', { class: 'empty' }, 'Noch nichts im Schrank. Fotografiere dein erstes Teil, der Hintergrund wird entfernt.'));
   }
 
   async function onPick() {
@@ -51,23 +58,26 @@ export function mountCloset(root: HTMLElement): void {
     const comp = h('input', { type: 'checkbox', checked: it.compressible, onchange: (e: Event) => (it.compressible = (e.target as HTMLInputElement).checked) });
     root.replaceChildren(
       h('h2', {}, isNew ? 'Neues Teil' : 'Teil bearbeiten'),
-      h('img', { class: 'preview', src: imgUrl(it.cutout) }),
-      it.estimated ? h('p', { class: 'hint' }, 'Werte sind KI-Schätzungen – bitte prüfen.') : '',
-      h('label', {}, 'Name', name), h('label', {}, 'Marke', brand), h('label', {}, 'Kategorie', cat),
-      h('label', {}, 'Packmaß gefaltet (cm) Breite', numInput(it.foldedDims.w, n => (it.foldedDims.w = n))),
-      h('label', {}, 'Tiefe', numInput(it.foldedDims.d, n => (it.foldedDims.d = n))),
-      h('label', {}, 'Höhe', numInput(it.foldedDims.h, n => (it.foldedDims.h = n))),
-      h('label', {}, 'Gewicht (g)', numInput(it.weightG, n => (it.weightG = n))),
-      h('label', {}, comp, ' komprimierbar (Vakuumbeutel)'),
+      h('div', { class: 'stage' }, h('img', { src: imgUrl(it.cutout), alt: '' })),
+      it.estimated ? h('p', { class: 'hint' }, 'Maße und Gewicht sind KI-Schätzungen, bitte prüfen') : '',
+      field('Name', name), field('Marke', brand), field('Kategorie', cat),
+      h('h3', {}, 'Packmaß gefaltet'),
+      h('div', { class: 'row3' },
+        field('Breite (cm)', numInput(it.foldedDims.w, n => (it.foldedDims.w = n))),
+        field('Tiefe (cm)', numInput(it.foldedDims.d, n => (it.foldedDims.d = n))),
+        field('Höhe (cm)', numInput(it.foldedDims.h, n => (it.foldedDims.h = n)))),
+      field('Gewicht (g)', numInput(it.weightG, n => (it.weightG = n))),
+      h('label', { class: 'check' }, comp, 'Komprimierbar im Vakuumbeutel'),
       err,
-      h('button', { onclick: async () => {
-        if (!it.name.trim()) { err.textContent = 'Name fehlt.'; return; }
-        it.estimated = false;
-        await saveItem(it);
-        mountCloset(root);
-      } }, 'Speichern'),
-      h('button', { class: 'secondary', onclick: () => mountCloset(root) }, 'Abbrechen'),
-      isNew ? '' : h('button', { class: 'danger', onclick: async () => { await deleteItem(it.id); mountCloset(root); } }, 'Löschen'),
+      h('div', { class: 'actions' },
+        h('button', { class: 'primary', onclick: async () => {
+          if (!it.name.trim()) { err.textContent = 'Name fehlt'; return; }
+          it.estimated = false;
+          await saveItem(it);
+          mountCloset(root);
+        } }, 'Speichern'),
+        h('button', { onclick: () => mountCloset(root) }, 'Abbrechen'),
+        isNew ? '' : h('button', { class: 'danger', onclick: async () => { await deleteItem(it.id); mountCloset(root); } }, 'Löschen')),
     );
   }
   void refresh();

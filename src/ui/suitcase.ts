@@ -1,7 +1,7 @@
 import { deleteSuitcase, listSuitcases, newId, saveSuitcase } from '../db';
 import { downscale } from '../image';
 import { analyzeSuitcase } from '../gemini';
-import { h, imgUrl, numInput } from './dom';
+import { field, fmtDims, fmtG, h, icon, imgUrl, numInput } from './dom';
 import type { Aid, Suitcase } from '../types';
 
 const AIDS: [Aid['kind'], string][] = [['vacuum_bag', 'Vakuumbeutel'], ['toiletry_bag', 'Kulturtasche'],
@@ -9,28 +9,31 @@ const AIDS: [Aid['kind'], string][] = [['vacuum_bag', 'Vakuumbeutel'], ['toiletr
 
 export function mountSuitcase(root: HTMLElement): void {
   const list = h('div', {});
-  root.replaceChildren(h('h2', {}, 'Koffer'),
-    h('button', { onclick: () => edit({ id: newId(), name: '', inner: { w: 0, d: 0, h: 0 }, maxWeightG: 0, emptyWeightG: 0, photos: [], aids: [] }, true) }, 'Koffer hinzufügen'),
+  root.replaceChildren(
+    h('div', { class: 'head' }, h('h2', {}, 'Koffer'),
+      h('button', { class: 'primary', onclick: () => edit({ id: newId(), name: '', inner: { w: 0, d: 0, h: 0 }, maxWeightG: 0, emptyWeightG: 0, photos: [], aids: [] }, true) },
+        icon('plus'), 'Koffer hinzufügen')),
     list);
 
   async function refresh() {
     const all = await listSuitcases();
-    list.replaceChildren(...(all.length ? all.map(s => h('p', { class: 'row', onclick: () => edit(s) },
-      `${s.name} – ${s.inner.w}×${s.inner.d}×${s.inner.h} cm, ${s.maxWeightG} g`)) : [h('p', { class: 'hint' }, 'Noch kein Koffer.')]));
+    list.replaceChildren(...(all.length ? all.map(s => h('div', { class: 'item-row', onclick: () => edit(s) },
+      h('div', {}, h('div', { style: 'font-weight:500' }, s.name), h('div', { class: 'mono' }, `${fmtDims(s.inner)} innen · Limit ${fmtG(s.maxWeightG)}`)),
+      icon('luggage', 20))) : [h('div', { class: 'empty' }, 'Noch kein Koffer. Lege einen an, damit der Packassistent rechnen kann.')]));
   }
 
   function edit(s: Suitcase, isNew = false, hint = '') {
     const it: Suitcase = { ...s, inner: { ...s.inner }, photos: [...s.photos], aids: [...s.aids] };
     const err = h('p', { class: 'error' });
     let exterior: Blob | undefined;
-    const model = h('input', { type: 'text', placeholder: 'z. B. Rimowa Essential Cabin (optional)' });
+    const model = h('input', { type: 'text', placeholder: 'z. B. Rimowa Essential Cabin' });
     const extStatus = h('p', { class: 'hint' }, hint);
     const extIn = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
       const f = extIn.files?.[0]; extIn.value = '';
       if (!f) return;
-      exterior = await downscale(f, 1280); extStatus.textContent = 'Foto gewählt.';
+      exterior = await downscale(f, 1280); extStatus.textContent = 'Foto gewählt';
     } });
-    const detect = h('button', { class: 'secondary', onclick: async () => {
+    const detect = h('button', { onclick: async () => {
       err.textContent = ''; extStatus.textContent = 'Koffer wird erkannt und nachgeschlagen …';
       try {
         const g = await analyzeSuitcase({ photo: exterior, modelName: model.value });
@@ -38,18 +41,20 @@ export function mountSuitcase(root: HTMLElement): void {
         it.inner = g.inner; it.emptyWeightG = g.emptyWeightG;
         edit(it, isNew, `KI-Schätzung: ${g.notes ?? ''} Bitte Maße prüfen und das Gewichtslimit deiner Airline selbst eintragen.`);
       } catch (e) { extStatus.textContent = ''; err.textContent = (e as Error).message; }
-    } }, 'Koffer erkennen');
-    const photos = h('div', { class: 'grid' });
+    } }, icon('search'), 'Koffer erkennen');
+    const photos = h('div', { class: 'photos' });
     const aids = h('div', {});
     const drawPhotos = () => photos.replaceChildren(...it.photos.map((p, idx) =>
-      h('figure', { onclick: () => { it.photos.splice(idx, 1); drawPhotos(); } }, h('img', { src: imgUrl(p) }), h('figcaption', {}, 'entfernen'))));
+      h('figure', { class: 'tile small', onclick: () => { it.photos.splice(idx, 1); drawPhotos(); } },
+        h('div', { class: 'thumb' }, h('img', { src: imgUrl(p) })), h('div', { class: 'mono', style: 'margin:4px' }, 'Entfernen'))));
     const drawAids = () => aids.replaceChildren(...it.aids.map((a, idx) =>
-      h('p', { class: 'row', onclick: () => { it.aids.splice(idx, 1); drawAids(); } }, `${a.label} (${a.kind}) – entfernen`)));
+      h('div', { class: 'item-row', onclick: () => { it.aids.splice(idx, 1); drawAids(); } },
+        h('span', {}, a.label), h('span', { class: 'mono' }, 'Entfernen'))));
     drawPhotos(); drawAids();
     const photoIn = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
       const f = photoIn.files?.[0]; photoIn.value = '';
       if (!f) return;
-      if (it.photos.length >= 2) { err.textContent = 'Maximal 2 Fotos.'; return; }
+      if (it.photos.length >= 2) { err.textContent = 'Maximal 2 Fotos'; return; }
       it.photos.push(await downscale(f, 1280)); drawPhotos();
     } });
     const kind = h('select', {}, ...AIDS.map(([v, l]) => h('option', { value: v }, l)));
@@ -57,29 +62,37 @@ export function mountSuitcase(root: HTMLElement): void {
     root.replaceChildren(
       h('h2', {}, isNew ? 'Neuer Koffer' : 'Koffer bearbeiten'),
       h('h3', {}, 'Automatisch erkennen'),
-      h('label', {}, 'Modell', model),
-      h('button', { class: 'secondary', onclick: () => extIn.click() }, 'Foto vom Koffer (außen)'), extIn, detect, extStatus,
-      h('label', {}, 'Name', h('input', { type: 'text', value: it.name, oninput: (e: Event) => (it.name = (e.target as HTMLInputElement).value) })),
-      h('label', {}, 'Innenmaß Breite (cm)', numInput(it.inner.w, n => (it.inner.w = n))),
-      h('label', {}, 'Tiefe', numInput(it.inner.d, n => (it.inner.d = n))),
-      h('label', {}, 'Höhe', numInput(it.inner.h, n => (it.inner.h = n))),
-      h('label', {}, 'Gewichtslimit gesamt (g)', numInput(it.maxWeightG, n => (it.maxWeightG = n))),
-      h('label', {}, 'Leergewicht Koffer (g)', numInput(it.emptyWeightG, n => (it.emptyWeightG = n))),
+      field('Modell (optional)', model),
+      h('div', { class: 'actions', style: 'margin-top:8px' },
+        h('button', { onclick: () => extIn.click() }, icon('camera'), 'Foto von außen'), detect),
+      extIn, extStatus,
+      h('h3', {}, 'Maße'),
+      field('Name', h('input', { type: 'text', value: it.name, oninput: (e: Event) => (it.name = (e.target as HTMLInputElement).value) })),
+      h('div', { class: 'row3' },
+        field('Innen Breite (cm)', numInput(it.inner.w, n => (it.inner.w = n))),
+        field('Tiefe (cm)', numInput(it.inner.d, n => (it.inner.d = n))),
+        field('Höhe (cm)', numInput(it.inner.h, n => (it.inner.h = n)))),
+      h('div', { class: 'row3', style: 'grid-template-columns:1fr 1fr' },
+        field('Gewichtslimit (g)', numInput(it.maxWeightG, n => (it.maxWeightG = n))),
+        field('Leergewicht (g)', numInput(it.emptyWeightG, n => (it.emptyWeightG = n)))),
       h('h3', {}, 'Fotos vom offenen Koffer (max. 2)'), photos,
-      h('button', { class: 'secondary', onclick: () => photoIn.click() }, 'Foto hinzufügen'), photoIn,
-      h('h3', {}, 'Hilfsmittel'), aids, kind, label,
-      h('button', { class: 'secondary', onclick: () => {
-        if (!label.value.trim()) return;
-        it.aids.push({ kind: kind.value as Aid['kind'], label: label.value.trim() }); label.value = ''; drawAids();
-      } }, 'Hilfsmittel hinzufügen'),
+      h('button', { onclick: () => photoIn.click() }, icon('camera'), 'Foto hinzufügen'), photoIn,
+      h('h3', {}, 'Hilfsmittel'), aids,
+      h('div', { class: 'row3', style: 'grid-template-columns:1fr 1fr auto;align-items:end' },
+        field('Art', kind), field('Bezeichnung', label),
+        h('button', { style: 'margin-bottom:12px', onclick: () => {
+          if (!label.value.trim()) return;
+          it.aids.push({ kind: kind.value as Aid['kind'], label: label.value.trim() }); label.value = ''; drawAids();
+        } }, icon('plus'))),
       err,
-      h('button', { onclick: async () => {
-        const { w, d, h: hh } = it.inner;
-        if (!it.name.trim() || !(w > 0 && d > 0 && hh > 0) || !(it.maxWeightG > 0)) { err.textContent = 'Name, Innenmaße und Gewichtslimit müssen gesetzt (> 0) sein.'; return; }
-        await saveSuitcase(it); mountSuitcase(root);
-      } }, 'Speichern'),
-      h('button', { class: 'secondary', onclick: () => mountSuitcase(root) }, 'Abbrechen'),
-      isNew ? '' : h('button', { class: 'danger', onclick: async () => { await deleteSuitcase(it.id); mountSuitcase(root); } }, 'Löschen'),
+      h('div', { class: 'actions' },
+        h('button', { class: 'primary', onclick: async () => {
+          const { w, d, h: hh } = it.inner;
+          if (!it.name.trim() || !(w > 0 && d > 0 && hh > 0) || !(it.maxWeightG > 0)) { err.textContent = 'Name, Innenmaße und Gewichtslimit müssen gesetzt sein'; return; }
+          await saveSuitcase(it); mountSuitcase(root);
+        } }, 'Speichern'),
+        h('button', { onclick: () => mountSuitcase(root) }, 'Abbrechen'),
+        isNew ? '' : h('button', { class: 'danger', onclick: async () => { await deleteSuitcase(it.id); mountSuitcase(root); } }, 'Löschen')),
     );
   }
   void refresh();
