@@ -1,3 +1,4 @@
+import { blobToBase64 } from './blob';
 import { buildPlanPrompt, parsePlan, type PackPlan } from './plan';
 import type { Category, Dims, Item, Suitcase } from './types';
 
@@ -19,25 +20,20 @@ export function setSettings(s: Settings): void {
   localStorage.setItem(MODEL, s.model.trim() || DEFAULT_MODEL);
 }
 
-async function toBase64(b: Blob): Promise<string> {
-  const bytes = new Uint8Array(await b.arrayBuffer());
-  let bin = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(bin);
-}
-
-async function generate(prompt: string, images: Blob[], s: Settings): Promise<string> {
+async function generate(prompt: string, images: Blob[], s: Settings, search = false): Promise<string> {
   if (!s.apiKey) throw new Error('Gemini-Key fehlt: bitte unter Einstellungen eintragen.');
   const parts: unknown[] = [{ text: prompt }];
   for (const img of images) {
-    parts.push({ inline_data: { mime_type: img.type || 'image/jpeg', data: await toBase64(img) } });
+    parts.push({ inline_data: { mime_type: img.type || 'image/jpeg', data: await blobToBase64(img) } });
   }
   let res: Response;
   try {
     res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${s.model}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': s.apiKey },
-      body: JSON.stringify({ contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } }),
+      body: JSON.stringify(search
+        ? { contents: [{ parts }], tools: [{ google_search: {} }] }
+        : { contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } }),
     });
   } catch { throw new Error('Gemini nicht erreichbar (Netzwerk?).'); }
   if (res.status === 401 || res.status === 403) throw new Error('Gemini-Key ungültig.');
@@ -69,4 +65,22 @@ Antworte nur mit JSON: {"name": string, "brand"?: string, "category": one of ${C
 export async function planPacking(items: Item[], suitcase: Suitcase, s: Settings = getSettings()): Promise<PackPlan> {
   const raw = await generate(buildPlanPrompt(items, suitcase), suitcase.photos, s);
   return parsePlan(raw, items.map(i => i.id));
+}
+
+export interface SuitcaseGuess { name: string; inner: Dims; emptyWeightG: number; notes?: string }
+
+export async function analyzeSuitcase(input: { photo?: Blob; modelName?: string }, s: Settings = getSettings()): Promise<SuitcaseGuess> {
+  if (!input.photo && !input.modelName?.trim()) throw new Error('Bitte ein Foto oder den Modellnamen angeben.');
+  const prompt = `Identifiziere diesen Koffer${input.modelName ? ` (Modell laut Nutzer: ${input.modelName})` : ' anhand des Fotos'} und suche die technischen Daten im Internet (Herstellerseite bevorzugt).
+Ich brauche die INNENmaße in cm (w=Breite, d=Tiefe, h=Höhe) und das Leergewicht in Gramm. Nennt der Hersteller nur Außenmaße, ziehe pro Achse ca. 2 cm (Weichschale) bzw. 3 cm (Hartschale) Wandstärke ab und sage das in notes. Findest du das Modell nicht sicher, schätze nach Größe und Bauart und sage das in notes.
+Antworte mit JSON: {"name": string, "inner": {"w": number, "d": number, "h": number}, "emptyWeightG": number, "notes": string}`;
+  const raw = await generate(prompt, input.photo ? [input.photo] : [], s, true);
+  const m = stripFences(raw).match(/\{[\s\S]*\}/);
+  let g: Partial<SuitcaseGuess>;
+  try { g = JSON.parse(m ? m[0] : ''); } catch { throw new Error('Antwort von Gemini war kein gültiges JSON.'); }
+  const d = g.inner;
+  if (!g.name || !d || !(d.w > 0) || !(d.d > 0) || !(d.h > 0) || !(Number(g.emptyWeightG) > 0)) {
+    throw new Error('Gemini-Antwort unvollständig: bitte Werte manuell eintragen.');
+  }
+  return g as SuitcaseGuess;
 }

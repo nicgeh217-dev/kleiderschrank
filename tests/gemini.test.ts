@@ -50,3 +50,28 @@ describe('planPacking', () => {
     expect(JSON.stringify(body)).toContain('inline_data');
   });
 });
+
+import { analyzeSuitcase } from '../src/gemini';
+describe('analyzeSuitcase', () => {
+  const sc = { name: 'Rimowa Essential Cabin', inner: { w: 53, d: 36, h: 19 }, emptyWeightG: 3200, notes: 'Außenmaß 55x40x20 abzgl. Wand' };
+  it('uses google_search grounding and no json mime type', async () => {
+    const f = reply(JSON.stringify(sc));
+    vi.stubGlobal('fetch', f);
+    const r = await analyzeSuitcase({ modelName: 'Rimowa Essential Cabin' }, S);
+    expect(r.inner.w).toBe(53);
+    const body = JSON.parse(f.mock.calls[0][1].body);
+    expect(JSON.stringify(body.tools)).toContain('google_search');
+    expect(body.generationConfig?.responseMimeType).toBeUndefined();
+  });
+  it('extracts JSON embedded in prose', async () => {
+    vi.stubGlobal('fetch', reply('Hier die Daten:\n```json\n' + JSON.stringify(sc) + '\n```\nQuelle: Hersteller'));
+    expect((await analyzeSuitcase({ modelName: 'x' }, S)).emptyWeightG).toBe(3200);
+  });
+  it('throws without photo and model name', async () => {
+    await expect(analyzeSuitcase({}, S)).rejects.toThrow(/Foto|Modell/);
+  });
+  it('throws on incomplete answer', async () => {
+    vi.stubGlobal('fetch', reply(JSON.stringify({ name: 'x' })));
+    await expect(analyzeSuitcase({ modelName: 'x' }, S)).rejects.toThrow(/unvollständig/);
+  });
+});

@@ -1,0 +1,41 @@
+import 'fake-indexeddb/auto';
+import { describe, it, expect, vi } from 'vitest';
+import { exportBackup, importBackup } from '../src/backup';
+import { saveItem, listItems, saveSuitcase, listSuitcases, deleteItem } from '../src/db';
+import type { Item, Suitcase } from '../src/types';
+
+const item: Item = { id: 'bk1', name: 'Pulli', category: 'top', foldedDims: { w: 30, d: 25, h: 6 }, weightG: 400,
+  compressible: true, estimated: false, cutout: new Blob(['hello'], { type: 'image/png' }) };
+const sc: Suitcase = { id: 'bks', name: 'K', inner: { w: 55, d: 35, h: 23 }, maxWeightG: 20000, emptyWeightG: 3000,
+  photos: [new Blob(['12345'], { type: 'image/jpeg' })], aids: [{ kind: 'vacuum_bag', label: 'V' }] };
+
+describe('backup', () => {
+  it('round-trips items and suitcases including images', async () => {
+    await saveItem(item); await saveSuitcase(sc);
+    const file = await exportBackup();
+    await deleteItem('bk1');
+    const r = await importBackup(file);
+    expect(r).toEqual({ items: expect.any(Number), suitcases: expect.any(Number) });
+    const got = (await listItems()).find(i => i.id === 'bk1')!;
+    expect(got.cutout.size).toBe(5);
+    expect(got.cutout.type).toBe('image/png');
+    expect((await listSuitcases()).find(s => s.id === 'bks')!.photos[0].size).toBe(5);
+  });
+  it('never contains the api key', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => 'SECRET123', setItem() {} });
+    const text = await (await exportBackup()).text();
+    expect(text).not.toContain('SECRET123');
+  });
+  it('rejects invalid json', async () => {
+    await expect(importBackup(new Blob(['nope']))).rejects.toThrow(/Backup/);
+  });
+  it('rejects unknown version', async () => {
+    await expect(importBackup(new Blob([JSON.stringify({ version: 99, items: [], suitcases: [] })]))).rejects.toThrow(/Version/);
+  });
+  it('rejects entries missing required fields without importing anything', async () => {
+    const before = (await listItems()).length;
+    const bad = { version: 1, items: [{ id: 'x' }], suitcases: [] };
+    await expect(importBackup(new Blob([JSON.stringify(bad)]))).rejects.toThrow(/Backup/);
+    expect((await listItems()).length).toBe(before);
+  });
+});
