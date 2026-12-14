@@ -1,0 +1,33 @@
+export interface Dims { w: number; d: number; h: number }
+
+export type Category =
+  | 'top' | 'bottom' | 'outer' | 'shoes'
+  | 'underwear' | 'accessory' | 'toiletry' | 'other';
+
+export interface Item {
+  id: string;
+  name: string;
+  brand?: string;
+  category: Category;
+  foldedDims: Dims;
+  weightG: number;
+  compressible: boolean;
+  estimated: boolean;
+  cutout: Blob;
+  notes?: string;
+}
+
+export interface Aid {
+  kind: 'vacuum_bag' | 'toiletry_bag' | 'packing_cube' | 'other';
+  label: string;
+}
+
+export interface Suitcase {
+  id: string;
+  name: string;
+  inner: Dims;
+  maxWeightG: number;
+  emptyWeightG: number;
+  photos: Blob[];
+  aids: Aid[];
+}
