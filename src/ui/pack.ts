@@ -1,8 +1,10 @@
-import { listItems, listSuitcases } from '../db';
+import { deleteList, listItems, listLists, listSuitcases, newId, saveList } from '../db';
 import { checkFit } from '../fit';
 import { FOLD_TECHNIQUES } from '../folds';
 import { planPacking } from '../gemini';
-import { fmtDims, fmtG, fmtNum, h, imgUrl } from './dom';
+import type { PackPlan } from '../plan';
+import type { PackList } from '../types';
+import { field, fmtDims, fmtG, fmtNum, h, imgUrl } from './dom';
 
 function gauge(label: string, used: number, max: number, unit: string) {
   const pct = max > 0 ? used / max : 0;
@@ -13,6 +15,7 @@ function gauge(label: string, used: number, max: number, unit: string) {
 
 export async function mountPack(root: HTMLElement): Promise<void> {
   const [items, cases] = await Promise.all([listItems(), listSuitcases()]);
+  let lists = await listLists();
   if (!cases.length || !items.length) {
     root.replaceChildren(h('h2', {}, 'Packen'),
       h('div', { class: 'empty' }, 'Lege zuerst einen Koffer und mindestens ein Teil im Schrank an'));
@@ -20,33 +23,79 @@ export async function mountPack(root: HTMLElement): Promise<void> {
   }
   let caseId = cases[0].id;
   const picked = new Set<string>();
+  let current: PackList | null = null;
+  let plan: PackPlan | null = null;
+  let checked: number[] = [];
   const result = h('div', {});
   const planBox = h('div', {});
+  const chips = h('div', { class: 'chips' });
+  const nameIn = h('input', { type: 'text', placeholder: 'z. B. Wochenende Berlin' });
+  const listMsg = h('p', { class: 'hint' });
   const btn = h('button', { class: 'primary', disabled: true, onclick: makePlan }, 'Packplan erstellen');
+  const delBtn = h('button', { class: 'danger', hidden: true, onclick: removeList }, 'Liste löschen');
 
-  const sel = h('select', { onchange: (e: Event) => { caseId = (e.target as HTMLSelectElement).value; check(); } },
+  const sel = h('select', { onchange: (e: Event) => { caseId = (e.target as HTMLSelectElement).value; invalidate(); check(); } },
     ...cases.map(c => h('option', { value: c.id }, c.name)));
+  const tileEls = new Map<string, HTMLElement>();
   const tiles = h('div', { class: 'grid' }, ...items.map(i => {
     const t = h('figure', { class: 'tile', 'aria-pressed': 'false', onclick: () => {
       picked.has(i.id) ? picked.delete(i.id) : picked.add(i.id);
-      t.classList.toggle('on', picked.has(i.id)); t.setAttribute('aria-pressed', String(picked.has(i.id)));
-      check();
+      paintTiles(); invalidate(); check();
     } }, h('div', { class: 'thumb' }, h('img', { src: imgUrl(i.cutout), alt: '' })),
       h('div', { class: 'name' }, i.name), h('div', { class: 'mono' }, fmtDims(i.foldedDims)), h('div', { class: 'mono' }, fmtG(i.weightG)));
+    tileEls.set(i.id, t);
     return t;
   }));
   root.replaceChildren(h('h2', {}, 'Packen'),
     h('p', { class: 'sub' }, 'Wähle Koffer und Teile, dann siehst du sofort, ob es passt'),
-    h('label', { class: 'field' }, h('span', {}, 'Koffer'), sel), tiles, result, h('div', { class: 'actions' }, btn), planBox);
+    h('h3', {}, 'Gespeicherte Listen'), chips,
+    field('Koffer', sel), tiles, result,
+    h('div', { class: 'actions' }, btn), planBox,
+    h('h3', {}, 'Als Liste speichern'), field('Name', nameIn),
+    h('div', { class: 'actions', style: 'margin-top:0' }, h('button', { onclick: saveCurrent }, 'Speichern'), delBtn), listMsg);
 
-  function current() {
+  function paintTiles() {
+    for (const [id, el] of tileEls) { el.classList.toggle('on', picked.has(id)); el.setAttribute('aria-pressed', String(picked.has(id))); }
+  }
+  function paintChips() {
+    chips.replaceChildren(...(lists.length ? lists.map(l => h('button', { class: 'chip' + (current?.id === l.id ? ' active' : ''), onclick: () => loadList(l) }, l.name))
+      : [h('p', { class: 'hint' }, 'Noch keine Liste gespeichert')]));
+    delBtn.hidden = !current;
+  }
+  /** Auswahl oder Koffer geändert: der bisherige Plan passt nicht mehr. */
+  function invalidate() { plan = null; checked = []; planBox.replaceChildren(); }
+  function loadList(l: PackList) {
+    current = l; nameIn.value = l.name;
+    if (cases.some(c => c.id === l.suitcaseId)) { caseId = l.suitcaseId; sel.value = caseId; }
+    picked.clear(); for (const id of l.itemIds) if (tileEls.has(id)) picked.add(id);
+    plan = l.plan ?? null; checked = [...l.checked];
+    paintTiles(); paintChips(); check(); if (plan) renderPlan();
+    listMsg.textContent = l.itemIds.length > picked.size ? 'Einige Teile der Liste gibt es nicht mehr im Schrank' : '';
+  }
+  async function saveCurrent() {
+    const name = nameIn.value.trim();
+    if (!name) { listMsg.className = 'error'; listMsg.textContent = 'Bitte einen Namen eingeben'; return; }
+    if (!picked.size) { listMsg.className = 'error'; listMsg.textContent = 'Wähle zuerst Teile aus'; return; }
+    const l: PackList = { id: current?.id ?? newId(), name, suitcaseId: caseId, itemIds: [...picked], plan: plan ?? undefined, checked, updatedAt: Date.now() };
+    await saveList(l); current = l; lists = await listLists();
+    listMsg.className = 'hint'; listMsg.textContent = 'Liste gespeichert'; paintChips();
+  }
+  async function removeList() {
+    if (!current) return;
+    await deleteList(current.id); current = null; lists = await listLists(); nameIn.value = '';
+    listMsg.className = 'hint'; listMsg.textContent = 'Liste gelöscht'; paintChips();
+  }
+  async function persist() {
+    if (current) { current = { ...current, plan: plan ?? undefined, checked, updatedAt: Date.now() }; await saveList(current); lists = await listLists(); }
+  }
+
+  function currentFit() {
     const sc = cases.find(c => c.id === caseId)!;
     const sel = items.filter(i => picked.has(i.id));
     return { sc, sel, fit: checkFit(sel, sc) };
   }
   function check() {
-    planBox.replaceChildren();
-    const { sel, fit } = current();
+    const { sel, fit } = currentFit();
     btn.disabled = !(sel.length && fit.fits);
     if (!sel.length) { result.replaceChildren(h('p', { class: 'hint' }, 'Noch keine Teile gewählt')); return; }
     result.replaceChildren(
@@ -55,23 +104,33 @@ export async function mountPack(root: HTMLElement): Promise<void> {
       h('p', { class: 'verdict ' + (fit.fits ? 'ok' : 'bad') }, fit.fits ? 'Passt' : 'Passt so nicht'),
       h('div', { class: 'problems' }, ...fit.problems.map(p => h('p', {}, p.message))));
   }
+  function renderPlan() {
+    if (!plan) return;
+    const byId = new Map(items.map(i => [i.id, i]));
+    const done = checked.length;
+    planBox.replaceChildren(h('h3', {}, `Packplan · ${done} von ${plan.steps.length} gepackt`), h('p', { class: 'sub' }, plan.summary),
+      ...plan.steps.map(s => {
+        const t = FOLD_TECHNIQUES.find(x => x.id === s.technique);
+        const isDone = checked.includes(s.order);
+        return h('div', { class: 'step' + (isDone ? ' done' : ''), onclick: async () => {
+          checked = isDone ? checked.filter(n => n !== s.order) : [...checked, s.order];
+          await persist(); renderPlan();
+        } }, h('div', { class: 'n' }, isDone ? '✓' : String(s.order)),
+          h('div', {}, h('div', { class: 'tech' }, t?.name ?? s.technique), h('div', { class: 'mono' }, s.placement),
+            h('div', { class: 'thumbs' }, ...s.itemIds.filter(id => byId.has(id)).map(id => h('div', { class: 'thumb', title: byId.get(id)!.name }, h('img', { src: imgUrl(byId.get(id)!.cutout), alt: byId.get(id)!.name })))),
+            h('p', { class: 'hint' }, (t?.description ?? '') + (s.note ? ' ' + s.note : ''))));
+      }));
+  }
   async function makePlan() {
-    const { sc, sel, fit } = current();
+    const { sc, sel, fit } = currentFit();
     if (!fit.fits) return; // nie planen, wenn der Check scheitert
     planBox.replaceChildren(h('p', { class: 'hint' }, 'Plan wird erstellt …'));
     try {
-      const plan = await planPacking(sel, sc);
-      const byId = new Map(sel.map(i => [i.id, i]));
-      planBox.replaceChildren(h('h3', {}, 'Packplan'), h('p', { class: 'sub' }, plan.summary), ...plan.steps.map(s => {
-        const t = FOLD_TECHNIQUES.find(x => x.id === s.technique)!;
-        return h('div', { class: 'step' }, h('div', { class: 'n' }, String(s.order)),
-          h('div', {}, h('div', { class: 'tech' }, t.name), h('div', { class: 'mono' }, s.placement),
-            h('div', { class: 'thumbs' }, ...s.itemIds.map(id => h('div', { class: 'thumb', title: byId.get(id)!.name }, h('img', { src: imgUrl(byId.get(id)!.cutout), alt: byId.get(id)!.name })))),
-            h('p', { class: 'hint' }, t.description + (s.note ? ' ' + s.note : ''))));
-      }));
+      plan = await planPacking(sel, sc); checked = [];
+      await persist(); renderPlan();
     } catch (e) {
       planBox.replaceChildren(h('p', { class: 'error' }, (e as Error).message));
     }
   }
-  check();
+  paintChips(); check();
 }

@@ -15,7 +15,7 @@ describe('backup', () => {
     const file = await exportBackup();
     await deleteItem('bk1');
     const r = await importBackup(file);
-    expect(r).toEqual({ items: expect.any(Number), suitcases: expect.any(Number) });
+    expect(r).toEqual({ items: expect.any(Number), suitcases: expect.any(Number), packlists: expect.any(Number) });
     const got = (await listItems()).find(i => i.id === 'bk1')!;
     expect(got.cutout.size).toBe(5);
     expect(got.cutout.type).toBe('image/png');
@@ -37,5 +37,31 @@ describe('backup', () => {
     const bad = { version: 1, items: [{ id: 'x' }], suitcases: [] };
     await expect(importBackup(new Blob([JSON.stringify(bad)]))).rejects.toThrow(/Backup/);
     expect((await listItems()).length).toBe(before);
+  });
+});
+
+import { backupAgeDays } from '../src/backup';
+import { saveList, listLists } from '../src/db';
+describe('backup with packlists', () => {
+  it('round-trips packlists', async () => {
+    await saveList({ id: 'pl1', name: 'Rom', suitcaseId: 'bks', itemIds: ['bk1'], checked: [2], updatedAt: 5 });
+    const file = await exportBackup();
+    await importBackup(file);
+    expect((await listLists()).find(p => p.id === 'pl1')?.checked).toEqual([2]);
+  });
+  it('imports old backups without packlists field', async () => {
+    const old = { version: 1, items: [], suitcases: [] };
+    await expect(importBackup(new Blob([JSON.stringify(old)]))).resolves.toBeTruthy();
+  });
+  it('rejects malformed packlist without importing', async () => {
+    const bad = { version: 1, items: [], suitcases: [], packlists: [{ id: 'x' }] };
+    await expect(importBackup(new Blob([JSON.stringify(bad)]))).rejects.toThrow(/Backup/);
+  });
+  it('backupAgeDays returns null without export and days after', () => {
+    const mem: Record<string, string> = {};
+    const st = { getItem: (k: string) => mem[k] ?? null, setItem: (k: string, v: string) => { mem[k] = v; } };
+    expect(backupAgeDays(Date.now(), st)).toBeNull();
+    mem['last_backup'] = String(Date.now() - 3 * 86400000);
+    expect(backupAgeDays(Date.now(), st)).toBe(3);
   });
 });

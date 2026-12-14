@@ -11,7 +11,7 @@ export function mountSettings(root: HTMLElement): void {
   const pick = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async () => {
     const f = pick.files?.[0]; pick.value = '';
     if (!f) return;
-    try { const r = await importBackup(f); bmsg.className = 'hint'; bmsg.textContent = `Importiert: ${r.items} Teile, ${r.suitcases} Koffer`; }
+    try { const r = await importBackup(f); bmsg.className = 'hint'; bmsg.textContent = `Importiert: ${r.items} Teile, ${r.suitcases} Koffer, ${r.packlists} Listen`; }
     catch (e) { bmsg.className = 'error'; bmsg.textContent = (e as Error).message; }
   } });
   root.replaceChildren(
@@ -21,7 +21,7 @@ export function mountSettings(root: HTMLElement): void {
     h('button', { class: 'primary', onclick: () => { setSettings({ apiKey: key.value, model: model.value }); msg.textContent = 'Gespeichert'; } }, 'Speichern'),
     msg,
     h('h3', {}, 'Backup'),
-    h('p', { class: 'hint' }, 'Sichert Teile, Koffer und Fotos als Datei, ohne API-Key. Beim Import werden gleiche Einträge überschrieben, alles andere bleibt.'),
+    h('p', { class: 'hint' }, 'Sichert Teile, Koffer, Listen und Fotos als Datei, ohne API-Key. Beim Import werden gleiche Einträge überschrieben, alles andere bleibt.'),
     h('div', { class: 'actions' },
       h('button', { onclick: async () => {
         const url = URL.createObjectURL(await exportBackup());

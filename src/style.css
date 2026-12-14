@@ -95,3 +95,15 @@ input[type=number] { font-variant-numeric: tabular-nums; }
 .step .tech { font-weight: 500; }
 .step .thumbs { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
 .step .thumbs .thumb { width: 56px; padding: 4px; }
+
+/* lists and plan progress */
+.chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.chip { height: 36px; padding: 0 14px; border-radius: 18px; background: var(--card); }
+.chip.active { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.step { cursor: pointer; transition: opacity 150ms var(--ease); }
+.step.done { opacity: 0.5; }
+.step.done .tech { text-decoration: line-through; }
+.filters { display: flex; gap: 8px; overflow-x: auto; padding: 4px 0; margin: 8px 0; scrollbar-width: none; }
+.filters .chip { flex: none; }
+.banner { background: var(--raised); border-radius: 12px; padding: 12px 16px; font-size: 14px; color: var(--text2); margin-bottom: 16px; }
+[hidden] { display: none !important; }

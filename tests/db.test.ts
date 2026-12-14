@@ -39,3 +39,21 @@ describe('db', () => {
     expect(got.aids[0].kind).toBe('vacuum_bag');
   });
 });
+
+import { saveList, listLists, deleteList } from '../src/db';
+import type { PackList } from '../src/types';
+describe('packlists', () => {
+  const l = (id = newId()): PackList => ({ id, name: 'Berlin', suitcaseId: 's', itemIds: ['a', 'b'], checked: [], updatedAt: 1 });
+  it('saves, updates and lists a packlist', async () => {
+    const x = l(); await saveList(x);
+    await saveList({ ...x, checked: [1], plan: { summary: 's', steps: [] } });
+    const got = (await listLists()).filter(p => p.id === x.id);
+    expect(got).toHaveLength(1);
+    expect(got[0].checked).toEqual([1]);
+    expect(got[0].plan?.summary).toBe('s');
+  });
+  it('deletes a packlist', async () => {
+    const x = l(); await saveList(x); await deleteList(x.id);
+    expect((await listLists()).some(p => p.id === x.id)).toBe(false);
+  });
+});

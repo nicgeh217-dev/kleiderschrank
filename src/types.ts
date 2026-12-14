@@ -1,3 +1,5 @@
+import type { PackPlan } from './plan';
+
 export interface Dims { w: number; d: number; h: number }
 
 export type Category =
@@ -30,4 +32,15 @@ export interface Suitcase {
   emptyWeightG: number;
   photos: Blob[];
   aids: Aid[];
+}
+
+export interface PackList {
+  id: string;
+  name: string;
+  suitcaseId: string;
+  itemIds: string[];
+  plan?: PackPlan;
+  /** order-Nummern der bereits gepackten Plan-Schritte */
+  checked: number[];
+  updatedAt: number;
 }

@@ -4,6 +4,7 @@ import { analyzeSuitcase } from '../gemini';
 import { field, fmtDims, fmtG, h, icon, imgUrl, numInput } from './dom';
 import type { Aid, Suitcase } from '../types';
 
+const MAX_PHOTOS = 6;
 const AIDS: [Aid['kind'], string][] = [['vacuum_bag', 'Vakuumbeutel'], ['toiletry_bag', 'Kulturtasche'],
   ['packing_cube', 'Packwürfel'], ['other', 'Sonstiges']];
 
@@ -54,7 +55,7 @@ export function mountSuitcase(root: HTMLElement): void {
     const photoIn = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => {
       const f = photoIn.files?.[0]; photoIn.value = '';
       if (!f) return;
-      if (it.photos.length >= 2) { err.textContent = 'Maximal 2 Fotos'; return; }
+      if (it.photos.length >= MAX_PHOTOS) { err.textContent = `Maximal ${MAX_PHOTOS} Fotos`; return; }
       it.photos.push(await downscale(f, 1280)); drawPhotos();
     } });
     const kind = h('select', {}, ...AIDS.map(([v, l]) => h('option', { value: v }, l)));
@@ -75,7 +76,7 @@ export function mountSuitcase(root: HTMLElement): void {
       h('div', { class: 'row3', style: 'grid-template-columns:1fr 1fr' },
         field('Gewichtslimit (g)', numInput(it.maxWeightG, n => (it.maxWeightG = n))),
         field('Leergewicht (g)', numInput(it.emptyWeightG, n => (it.emptyWeightG = n)))),
-      h('h3', {}, 'Fotos vom offenen Koffer (max. 2)'), photos,
+      h('h3', {}, 'Fotos vom offenen Koffer (bis zu 6)'), photos,
       h('button', { onclick: () => photoIn.click() }, icon('camera'), 'Foto hinzufügen'), photoIn,
       h('h3', {}, 'Hilfsmittel'), aids,
       h('div', { class: 'row3', style: 'grid-template-columns:1fr 1fr auto;align-items:end' },

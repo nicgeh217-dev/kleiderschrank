@@ -1,6 +1,6 @@
 import { blobToBase64, base64ToBlob } from './blob';
-import { listItems, listSuitcases, saveItem, saveSuitcase } from './db';
-import type { Item, Suitcase } from './types';
+import { listItems, listLists, listSuitcases, saveItem, saveList, saveSuitcase } from './db';
+import type { Item, PackList, Suitcase } from './types';
 
 const VERSION = 1;
 interface Img { type: string; data: string }
@@ -11,17 +11,27 @@ const isDims = (d: any) => d && [d.w, d.d, d.h].every(n => typeof n === 'number'
 
 /** Backup enthält nur Teile und Koffer – nie den API-Key. */
 export async function exportBackup(): Promise<Blob> {
-  const [items, suitcases] = await Promise.all([listItems(), listSuitcases()]);
+  const [items, suitcases, packlists] = await Promise.all([listItems(), listSuitcases(), listLists()]);
   const data = {
+    packlists,
     version: VERSION, exportedAt: new Date().toISOString(),
     items: await Promise.all(items.map(async i => ({ ...i, cutout: await enc(i.cutout) }))),
     suitcases: await Promise.all(suitcases.map(async s => ({ ...s, photos: await Promise.all(s.photos.map(enc)) }))),
   };
+  try { localStorage.setItem(LAST, String(Date.now())); } catch { /* kein Storage (Tests) */ }
   return new Blob([JSON.stringify(data)], { type: 'application/json' });
 }
 
+const LAST = 'last_backup';
+type Store = Pick<Storage, 'getItem' | 'setItem'>;
+/** Tage seit dem letzten Export, null wenn nie exportiert wurde. */
+export function backupAgeDays(now = Date.now(), st: Store = localStorage): number | null {
+  const t = Number(st.getItem(LAST));
+  return t > 0 ? Math.floor((now - t) / 86400000) : null;
+}
+
 /** Führt zusammen: gleiche IDs werden überschrieben, alles andere bleibt. Validiert vollständig, bevor etwas geschrieben wird. */
-export async function importBackup(file: Blob): Promise<{ items: number; suitcases: number }> {
+export async function importBackup(file: Blob): Promise<{ items: number; suitcases: number; packlists: number }> {
   let data: any;
   try { data = JSON.parse(await file.text()); } catch { throw new Error('Backup-Datei ist kein gültiges JSON.'); }
   if (!data || typeof data !== 'object') throw new Error('Backup-Datei ist ungültig.');
@@ -39,7 +49,16 @@ export async function importBackup(file: Blob): Promise<{ items: number; suitcas
     return { ...s, photos: s.photos.map(dec) };
   });
 
+  const rawLists = data.packlists ?? [];
+  if (!Array.isArray(rawLists)) throw new Error('Backup enthält ungültige Packlisten.');
+  const packlists: PackList[] = rawLists.map((l: any) => {
+    if (typeof l?.id !== 'string' || typeof l.name !== 'string' || !Array.isArray(l.itemIds) || !Array.isArray(l.checked))
+      throw new Error('Backup enthält eine unvollständige Packliste.');
+    return l as PackList;
+  });
+
   for (const i of items) await saveItem(i);
+  for (const l of packlists) await saveList(l);
   for (const s of suitcases) await saveSuitcase(s);
-  return { items: items.length, suitcases: suitcases.length };
+  return { items: items.length, suitcases: suitcases.length, packlists: packlists.length };
 }
