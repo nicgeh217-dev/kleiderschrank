@@ -6,3 +6,5 @@ Task 1: complete (tests: vitest run -> 7/7)
 Task 2: complete (vitest run -> 11/11)
 Task 3: complete (vitest run -> 17/17)
 Task 4: Ruling: downscale wird von der UI vor analyzeGarment/planPacking aufgerufen (Canvas nicht in Node testbar); Funktionen nehmen optionalen settings-Parameter statt localStorage-Zwang — Kosten: UI muss downscale nicht vergessen
+Task 4: complete (vitest run -> 23/23)
+Task 5: Ruling: makeCutout wirft bei Fehler (kein stiller Fallback); die UI faengt ab und nutzt das Originalfoto mit Hinweis — Plantext war widerspruechlich
