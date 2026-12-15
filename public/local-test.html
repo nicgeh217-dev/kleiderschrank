@@ -18,12 +18,12 @@ pre{background:#0001;padding:8px;border-radius:8px;white-space:pre-wrap;word-bre
 
 <h2>2. Modell laden</h2>
 <select id="src">
-  <option value="hf://litert-community/gemma-4-E2B-it-litert-lm">Gemma 4 E2B (klein, empfohlen)</option>
-  <option value="hf://litert-community/gemma-4-E4B-it-litert-lm">Gemma 4 E4B (größer, besser)</option>
+  <option value="e2b">Gemma 4 E2B (klein, empfohlen)</option>
+  <option value="e4b">Gemma 4 E4B (größer, besser)</option>
 </select><br>
 <input id="tok" type="password" placeholder="Hugging-Face-Token (nur falls gesperrt)" autocomplete="off" size="36"><br>
 <button id="load">Modell laden</button>
-<pre id="loadlog">Noch nicht geladen. Der erste Start lädt mehrere GB, bitte im WLAN und am Ladegerät.</pre>
+<pre id="loadlog">Noch nicht geladen. Der Download (ca. 2 GB) lässt sich nach einem Abbruch fortsetzen: einfach erneut auf Laden tippen. Bitte im WLAN, am Ladegerät und Seite offen lassen.</pre>
 
 <h2>3. Texttest</h2>
 <button id="t1" disabled>Maße schätzen (nur Text)</button>
@@ -35,9 +35,9 @@ pre{background:#0001;padding:8px;border-radius:8px;white-space:pre-wrap;word-bre
 <pre id="o2"></pre>
 
 <script type="module">
-import { Engine } from 'https://cdn.jsdelivr.net/npm/@litert-lm/core/+esm';
+import { Engine, Backend } from 'https://cdn.jsdelivr.net/npm/@litert-lm/core/+esm';
 const $ = id => document.getElementById(id);
-const PROMPT = `Schätze für ein Kleidungsstück die gefalteten Maße in cm und das Gewicht in Gramm. Antworte nur mit JSON: {"name": string, "category": "top"|"bottom"|"outer"|"shoes"|"underwear"|"accessory", "foldedDims": {"w": number, "d": number, "h": number}, "weightG": number}`;
+const PROMPT = `Schätze für ein Kleidungsstück, ordentlich gefaltet und flach gelegt (nicht ausgebreitet), die Maße in cm und das Gewicht in Gramm. Richtwerte: T-Shirt 30x25x3 cm 180 g, Pullover 35x28x6 cm 450 g, Jeans 35x28x5 cm 600 g, Sneaker 30x12x10 cm 700 g. Antworte nur mit JSON: {"name": string, "category": "top"|"bottom"|"outer"|"shoes"|"underwear"|"accessory", "foldedDims": {"w": number, "d": number, "h": number}, "weightG": number}`;
 let engine = null;
 
 $('dev').textContent = [
@@ -64,22 +64,61 @@ async function ask(content, out) {
   }
 }
 
+const MODELS = {
+  e2b: ['gemma-4-E2B-it-web.litertlm', 'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-web.litertlm'],
+  e4b: ['gemma-4-E4B-it-web.litertlm', 'https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it-web.litertlm'],
+};
+const mb = n => (n / 1e6).toFixed(0);
+
+async function fetchToOpfs(url, name, token, log) {
+  const root = await navigator.storage.getDirectory();
+  const fh = await root.getFileHandle(name, { create: true });
+  let have = (await fh.getFile()).size;
+  const auth = token ? { Authorization: 'Bearer ' + token } : {};
+  const head = await fetch(url, { headers: { ...auth, Range: 'bytes=0-0' } });
+  if (!head.ok) throw new Error('Server antwortet mit HTTP ' + head.status + (head.status === 401 || head.status === 403 ? ' (Modell gesperrt, Token nötig)' : ''));
+  const total = Number((head.headers.get('content-range') || '').split('/')[1]);
+  if (!total) throw new Error('Dateigröße unbekannt');
+  if (have === total) return fh.getFile();
+  if (have > total) have = 0;
+  const res = await fetch(url, { headers: { ...auth, Range: 'bytes=' + have + '-' } });
+  if (res.status === 200) have = 0;           // Server ignoriert Range: von vorn beginnen
+  else if (res.status !== 206) throw new Error('Download: HTTP ' + res.status);
+  const w = await fh.createWritable({ keepExistingData: have > 0 });
+  await w.seek(have);
+  const reader = res.body.getReader();
+  let got = have, shown = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      await w.write(value);
+      got += value.length;
+      if (performance.now() - shown > 500) { shown = performance.now(); log(`Download ${mb(got)} / ${mb(total)} MB`); }
+    }
+  } finally { await w.close(); }               // schreibt Teilstand, damit Fortsetzen geht
+  if (got < total) throw new Error(`Download bei ${mb(got)} von ${mb(total)} MB unterbrochen. Erneut auf Laden tippen setzt fort.`);
+  return fh.getFile();
+}
+
 $('load').onclick = async () => {
   $('load').disabled = true;
   const t0 = performance.now();
-  $('loadlog').textContent = 'Lädt… (kann Minuten dauern, Seite offen lassen)';
+  const log = t => { $('loadlog').textContent = t; };
+  let lock = null;
   try {
-    const url = $('src').value, token = $('tok').value.trim();
-    engine = await Engine.create({
-      model: token ? { url, accessToken: token } : url,
-      mainExecutorSettings: { maxNumTokens: 4096, maxNumImages: 1 },
-    });
-    $('loadlog').innerHTML = `<span class="ok">Geladen in ${((performance.now() - t0) / 1000).toFixed(0)} s</span>`;
+    try { lock = await navigator.wakeLock?.request('screen'); } catch {}
+    const [name, url] = MODELS[$('src').value], token = $('tok').value.trim();
+    log('Starte Download…');
+    const file = await fetchToOpfs(url, name, token, log);
+    log('Download fertig, starte Modell (kann eine Minute dauern)…');
+    engine = await Engine.create({ model: file, visionBackend: Backend.GPU, mainExecutorSettings: { maxNumTokens: 4096, maxNumImages: 1 } });
+    $('loadlog').innerHTML = `<span class="ok">Bereit nach ${((performance.now() - t0) / 1000).toFixed(0)} s</span>`;
     $('t1').disabled = false; $('t2').disabled = false;
   } catch (e) {
     $('loadlog').innerHTML = '<span class="bad">Fehler: ' + String(e?.message ?? e).replace(/</g, '&lt;') + '</span>';
     $('load').disabled = false;
-  }
+  } finally { lock?.release?.(); }
 };
 
 $('t1').onclick = () => ask([{ type: 'text', text: PROMPT + '\nTeil: Baumwoll-T-Shirt, Größe M' }], $('o1'));
