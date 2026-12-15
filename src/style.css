@@ -125,3 +125,7 @@ input[type=number] { font-variant-numeric: tabular-nums; }
 .thumb.g-dark, .stage.g-dark { background: #e8e1d4; }
 .thumb.g-light, .stage.g-light { background: #2b2926; }
 .g-dark svg { stroke: #7b7266; }
+
+.toast { position: fixed; left: 50%; bottom: calc(88px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 10;
+  max-width: min(92vw, 420px); padding: 10px 16px; border-radius: 12px; font-size: 14px;
+  background: var(--text, #2b2926); color: var(--bg, #f6f3ee); box-shadow: 0 4px 16px #0003; }
