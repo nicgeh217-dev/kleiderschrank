@@ -6,6 +6,7 @@ export function mountSettings(root: HTMLElement): void {
   const s = getSettings();
   const key = h('input', { type: 'password', value: s.apiKey, placeholder: 'Gemini API-Key', autocomplete: 'off' });
   const model = h('input', { type: 'text', value: s.model });
+  const imgModel = h('input', { type: 'text', value: s.imageModel ?? '' });
   const msg = h('p', { class: 'hint' });
   const bmsg = h('p', { class: 'hint' });
   const pick = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async () => {
@@ -17,8 +18,8 @@ export function mountSettings(root: HTMLElement): void {
   root.replaceChildren(
     h('h2', {}, 'Einstellungen'),
     h('p', { class: 'sub' }, 'Dein Key und deine Daten bleiben auf diesem Gerät'),
-    field('Gemini API-Key', key), field('Modell', model),
-    h('button', { class: 'primary', onclick: () => { setSettings({ apiKey: key.value, model: model.value }); msg.textContent = 'Gespeichert'; } }, 'Speichern'),
+    field('Gemini API-Key', key), field('Modell (Text und Erkennung)', model), field('Bildmodell (Studio-Bild)', imgModel),
+    h('button', { class: 'primary', onclick: () => { setSettings({ apiKey: key.value, model: model.value, imageModel: imgModel.value }); msg.textContent = 'Gespeichert'; } }, 'Speichern'),
     msg,
     h('h3', {}, 'Backup'),
     h('p', { class: 'hint' }, 'Sichert Teile, Koffer, Listen und Fotos als Datei, ohne API-Key. Beim Import werden gleiche Einträge überschrieben, alles andere bleibt.'),

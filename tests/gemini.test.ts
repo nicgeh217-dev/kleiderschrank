@@ -134,3 +134,16 @@ describe('studioImage', () => {
     await expect(studioImage(photo, undefined, { apiKey: '', model: 'm' })).rejects.toThrow(/Key/);
   });
 });
+
+describe('error details', () => {
+  it('includes the model and Google message on 429', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 429, json: async () => ({ error: { message: 'Quota exceeded for metric' } }) }));
+    await expect(analyzeGarment(photo, S)).rejects.toThrow(/Modell m.*Quota exceeded/);
+  });
+  it('uses the configured image model', async () => {
+    const f = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: btoa('x') } }] } }] }) });
+    vi.stubGlobal('fetch', f);
+    await studioImage(photo, 'dark', { ...S, imageModel: 'custom-image-model' });
+    expect(f.mock.calls[0][0]).toContain('custom-image-model');
+  });
+});

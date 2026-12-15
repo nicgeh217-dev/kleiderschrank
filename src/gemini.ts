@@ -2,7 +2,7 @@ import { base64ToBlob, blobToBase64 } from './blob';
 import { buildPlanPrompt, parsePlan, parseSuggestion, type PackPlan, type Suggestion } from './plan';
 import type { Category, Dims, Item, Suitcase } from './types';
 
-export interface Settings { apiKey: string; model: string }
+export interface Settings { apiKey: string; model: string; imageModel?: string }
 export interface GarmentGuess {
   name: string; brand?: string; category: Category;
   foldedDims: Dims; weightG: number; compressible: boolean;
@@ -10,14 +10,16 @@ export interface GarmentGuess {
 
 const KEY = 'gemini_api_key';
 const MODEL = 'gemini_model';
+const IMG_MODEL = 'gemini_image_model';
 export const DEFAULT_MODEL = 'gemini-2.5-flash';
 
 export function getSettings(): Settings {
-  return { apiKey: localStorage.getItem(KEY) ?? '', model: localStorage.getItem(MODEL) || DEFAULT_MODEL };
+  return { apiKey: localStorage.getItem(KEY) ?? '', model: localStorage.getItem(MODEL) || DEFAULT_MODEL, imageModel: localStorage.getItem(IMG_MODEL) || IMAGE_MODEL };
 }
 export function setSettings(s: Settings): void {
   localStorage.setItem(KEY, s.apiKey.trim());
   localStorage.setItem(MODEL, s.model.trim() || DEFAULT_MODEL);
+  localStorage.setItem(IMG_MODEL, s.imageModel?.trim() || IMAGE_MODEL);
 }
 
 async function callGemini(model: string, body: unknown, s: Settings): Promise<any> {
@@ -29,8 +31,11 @@ async function callGemini(model: string, body: unknown, s: Settings): Promise<an
     });
   } catch { throw new Error('Gemini nicht erreichbar (Netzwerk?).'); }
   if (res.status === 401 || res.status === 403) throw new Error('Gemini-Key ungültig.');
-  if (res.status === 429) throw new Error('Gemini-Limit erreicht, bitte später erneut versuchen.');
-  if (!res.ok) throw new Error(`Gemini-Fehler (HTTP ${res.status}).`);
+  let detail = '';
+  if (!res.ok) { try { detail = String((await res.json())?.error?.message ?? '').slice(0, 200); } catch { /* keine Details */ } }
+  const why = detail ? ` Google sagt: ${detail}` : '';
+  if (res.status === 429) throw new Error(`Gemini-Limit erreicht (Modell ${model}). Warte eine Minute oder prüfe dein Kontingent.${why}`);
+  if (!res.ok) throw new Error(`Gemini-Fehler (HTTP ${res.status}).${why}`);
   return res.json();
 }
 
@@ -51,7 +56,7 @@ export const IMAGE_MODEL = 'gemini-2.5-flash-image';
 export async function studioImage(photo: Blob, tone: 'dark' | 'light' | undefined, s: Settings = getSettings()): Promise<Blob> {
   const bg = tone === 'dark' ? 'hellen beigen' : tone === 'light' ? 'dunklen anthrazitfarbenen' : 'neutralen hellgrauen';
   const prompt = `Zeige genau dieses Kleidungsstück glatt und faltenfrei, flach ausgelegt und zentriert, als sauberes Produktfoto auf einfarbigem ${bg} Hintergrund. Behalte Farbe, Schnitt, Logos, Prints und Details exakt bei und erfinde nichts dazu. Keine weiteren Gegenstände, kein Mensch.`;
-  const data = await callGemini(IMAGE_MODEL, {
+  const data = await callGemini(s.imageModel || IMAGE_MODEL, {
     contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: photo.type || 'image/png', data: await blobToBase64(photo) } }] }],
     generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
   }, s);
