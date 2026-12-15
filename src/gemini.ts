@@ -1,5 +1,5 @@
 import { base64ToBlob, blobToBase64 } from './blob';
-import { buildPlanPrompt, parsePlan, parseSuggestion, type PackPlan, type Suggestion } from './plan';
+import { buildPlanPrompt, buildSuggestPrompt, parsePlan, parseSuggestion, type Trip, type PackPlan, type Suggestion } from './plan';
 import type { Category, Dims, Item, Suitcase } from './types';
 
 export interface Settings { apiKey: string; model: string; imageModel?: string }
@@ -69,6 +69,10 @@ export async function studioImage(photo: Blob, tone: 'dark' | 'light' | undefine
 const stripFences = (t: string) => t.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
 const CATEGORIES: Category[] = ['top', 'bottom', 'outer', 'shoes', 'underwear', 'accessory', 'toiletry', 'other'];
 
+export type Reference = 'none' | 'card' | 'a4';
+const refText = (r: Reference) => r === 'card' ? '\nGrößenreferenz: Im Foto liegt eine Bankkarte (85,6 × 54 mm) neben dem Teil, nutze sie, um die Maße genauer zu bestimmen.'
+  : r === 'a4' ? '\nGrößenreferenz: Im Foto liegt ein A4-Blatt (297 × 210 mm) neben dem Teil, nutze es, um die Maße genauer zu bestimmen.' : '';
+
 const GUESS_FORMAT = `Antworte nur mit JSON: {"name": string, "brand"?: string, "category": one of ${CATEGORIES.join('|')}, "foldedDims": {"w": number, "d": number, "h": number}, "weightG": number, "compressible": boolean}. compressible=true für weiche Stoffe wie Pullover, Jacken, Shirts.`;
 
 export async function analyzeByName(name: string, s: Settings = getSettings()): Promise<GarmentGuess> {
@@ -76,9 +80,9 @@ export async function analyzeByName(name: string, s: Settings = getSettings()): 
   return parseGuess(await generate(`Schätze für den Gegenstand "${name.trim()}" (Reisegepäck) das Packmaß in cm (w=Breite, d=Tiefe, h=Höhe) und das Gewicht in Gramm. Nimm typische Werte des Modells, falls es ein bekanntes ist. ${GUESS_FORMAT}`, [], s));
 }
 
-export async function analyzeGarment(photo: Blob, s: Settings = getSettings()): Promise<GarmentGuess> {
+export async function analyzeGarment(photo: Blob, s: Settings = getSettings(), ref: Reference = 'none'): Promise<GarmentGuess> {
   const prompt = `Analysiere dieses Kleidungsstück. Erkenne die Marke, falls sichtbar. Schätze das GEFALTETE Packmaß in cm (w=Breite, d=Tiefe, h=Höhe) und das Gewicht in Gramm.
-${GUESS_FORMAT}`;
+${GUESS_FORMAT}${refText(ref)}`;
   return parseGuess(await generate(prompt, [photo], s));
 }
 
@@ -101,9 +105,9 @@ function parseGuess(raw: string): GarmentGuess {
 export type Box = [number, number, number, number];
 export type MultiGuess = GarmentGuess & { box?: Box };
 
-export async function analyzeMultiple(photo: Blob, s: Settings = getSettings()): Promise<MultiGuess[]> {
+export async function analyzeMultiple(photo: Blob, s: Settings = getSettings(), ref: Reference = 'none'): Promise<MultiGuess[]> {
   const prompt = `Erkenne ALLE einzelnen Kleidungsstücke und Gegenstände auf diesem Foto. Gleichartige Kleinteile (Socken, Unterwäsche, gleiche T-Shirts) fasse zu EINEM Eintrag zusammen, mit Anzahl im Namen (z. B. "5 Paar Socken") und dem Gesamt-Packmaß und -Gewicht dieses Stapels. Schätze das GEFALTETE Packmaß in cm und das Gewicht in Gramm.
-Antworte nur mit einem JSON-Array. Jedes Element: {"name": string, "brand"?: string, "category": one of ${CATEGORIES.join('|')}, "foldedDims": {"w": number, "d": number, "h": number}, "weightG": number, "compressible": boolean, "box": [ymin, xmin, ymax, xmax]} wobei box den Eintrag im Foto umschließt, normiert auf 0-1000.`;
+Antworte nur mit einem JSON-Array. Jedes Element: {"name": string, "brand"?: string, "category": one of ${CATEGORIES.join('|')}, "foldedDims": {"w": number, "d": number, "h": number}, "weightG": number, "compressible": boolean, "box": [ymin, xmin, ymax, xmax]} wobei box den Eintrag im Foto umschließt, normiert auf 0-1000.${refText(ref)}`;
   let data: any;
   try { data = JSON.parse(stripFences(await generate(prompt, [photo], s))); } catch (e) {
     if ((e as Error).message.startsWith('Gemini')) throw e;
@@ -145,11 +149,6 @@ Antworte mit JSON: {"name": string, "inner": {"w": number, "d": number, "h": num
   return g as SuitcaseGuess;
 }
 
-export async function suggestItems(items: Item[], trip: { destination: string; days: number; notes?: string }, s: Settings = getSettings()): Promise<Suggestion> {
-  const list = items.map(i => `- id=${i.id}; ${i.name}${i.brand ? ` (${i.brand})` : ''}; ${i.category}; ${i.weightG} g`).join('\n');
-  const prompt = `Plane die Kleidung für eine Reise: Ziel ${trip.destination || 'unbekannt'}, ${trip.days} Tage${trip.notes ? `, Hinweise: ${trip.notes}` : ''}. Berücksichtige das typische Wetter zur Reisezeit, nutze nur Teile aus dieser Liste und packe sparsam (kombinierbar, Wäsche nach ca. 5-7 Tagen).
-Schrank:
-${list}
-Antworte nur mit JSON: {"itemIds": string[], "reason": string}`;
-  return parseSuggestion(await generate(prompt, [], s), items.map(i => i.id));
+export async function suggestItems(items: Item[], trip: Trip, s: Settings = getSettings()): Promise<Suggestion> {
+  return parseSuggestion(await generate(buildSuggestPrompt(items, trip), [], s), items.map(i => i.id));
 }

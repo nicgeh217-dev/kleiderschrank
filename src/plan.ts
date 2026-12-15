@@ -59,3 +59,16 @@ export function parseSuggestion(raw: string, validItemIds: string[]): Suggestion
   if (!ids.length) throw new Error('Vorschlag enthält keine Teile aus deinem Schrank.');
   return { itemIds: ids, reason: typeof d.reason === 'string' ? d.reason : '' };
 }
+
+export interface Trip { destination: string; days: number; notes?: string; laundry?: boolean }
+export const LAUNDRY_CYCLE_DAYS = 6;
+
+export function buildSuggestPrompt(items: Item[], trip: Trip): string {
+  const list = items.map(i => `- id=${i.id}; ${i.name}${i.brand ? ` (${i.brand})` : ''}; ${i.category}; ${i.weightG} g`).join('\n');
+  const days = trip.laundry ? Math.min(trip.days, LAUNDRY_CYCLE_DAYS) : trip.days;
+  const wash = trip.laundry ? ` Unterwegs kann gewaschen werden, plane deshalb nur Kleidung für ${days} Tage und nenne in reason, an welchem Tag gewaschen wird.` : '';
+  return `Plane die Kleidung für eine Reise: Ziel ${trip.destination || 'unbekannt'}, ${days} Tage${trip.notes ? `, Hinweise: ${trip.notes}` : ''}. Berücksichtige das typische Wetter zur Reisezeit, nutze nur Teile aus dieser Liste und packe sparsam (kombinierbar).${wash}
+Schrank:
+${list}
+Antworte nur mit JSON: {"itemIds": string[], "reason": string}`;
+}

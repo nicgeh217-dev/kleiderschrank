@@ -147,3 +147,22 @@ describe('error details', () => {
     expect(f.mock.calls[0][0]).toContain('custom-image-model');
   });
 });
+
+describe('size reference', () => {
+  const guess = { name: 'T', category: 'top', foldedDims: { w: 30, d: 20, h: 3 }, weightG: 200, compressible: true };
+  it('tells the model about a bank card in the photo', async () => {
+    const f = reply(JSON.stringify(guess)); vi.stubGlobal('fetch', f);
+    await analyzeGarment(photo, S, 'card');
+    expect(f.mock.calls[0][1].body).toContain('Bankkarte');
+  });
+  it('tells the model about an A4 sheet in the multi-item prompt', async () => {
+    const f = reply(JSON.stringify([guess])); vi.stubGlobal('fetch', f);
+    await analyzeMultiple(photo, S, 'a4');
+    expect(f.mock.calls[0][1].body).toContain('A4');
+  });
+  it('adds no reference text by default', async () => {
+    const f = reply(JSON.stringify(guess)); vi.stubGlobal('fetch', f);
+    await analyzeGarment(photo, S);
+    expect(f.mock.calls[0][1].body).not.toContain('Größenreferenz');
+  });
+});
