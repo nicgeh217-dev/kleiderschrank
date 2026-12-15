@@ -1,4 +1,4 @@
-import { blobToBase64 } from './blob';
+import { base64ToBlob, blobToBase64 } from './blob';
 import { buildPlanPrompt, parsePlan, parseSuggestion, type PackPlan, type Suggestion } from './plan';
 import type { Category, Dims, Item, Suitcase } from './types';
 
@@ -20,29 +20,45 @@ export function setSettings(s: Settings): void {
   localStorage.setItem(MODEL, s.model.trim() || DEFAULT_MODEL);
 }
 
-async function generate(prompt: string, images: Blob[], s: Settings, search = false): Promise<string> {
+async function callGemini(model: string, body: unknown, s: Settings): Promise<any> {
   if (!s.apiKey) throw new Error('Gemini-Key fehlt: bitte unter Einstellungen eintragen.');
-  const parts: unknown[] = [{ text: prompt }];
-  for (const img of images) {
-    parts.push({ inline_data: { mime_type: img.type || 'image/jpeg', data: await blobToBase64(img) } });
-  }
   let res: Response;
   try {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${s.model}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': s.apiKey },
-      body: JSON.stringify(search
-        ? { contents: [{ parts }], tools: [{ google_search: {} }] }
-        : { contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } }),
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': s.apiKey }, body: JSON.stringify(body),
     });
   } catch { throw new Error('Gemini nicht erreichbar (Netzwerk?).'); }
   if (res.status === 401 || res.status === 403) throw new Error('Gemini-Key ungültig.');
   if (res.status === 429) throw new Error('Gemini-Limit erreicht, bitte später erneut versuchen.');
   if (!res.ok) throw new Error(`Gemini-Fehler (HTTP ${res.status}).`);
-  const data = await res.json();
+  return res.json();
+}
+
+async function generate(prompt: string, images: Blob[], s: Settings, search = false): Promise<string> {
+  const parts: unknown[] = [{ text: prompt }];
+  for (const img of images) parts.push({ inline_data: { mime_type: img.type || 'image/jpeg', data: await blobToBase64(img) } });
+  const data = await callGemini(s.model, search
+    ? { contents: [{ parts }], tools: [{ google_search: {} }] }
+    : { contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } }, s);
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (typeof text !== 'string') throw new Error('Gemini hat keine Antwort geliefert.');
   return text;
+}
+
+export const IMAGE_MODEL = 'gemini-2.5-flash-image';
+
+/** Stellt ein Teil als glattes, flach ausgelegtes Produktfoto auf neutralem Grund dar. */
+export async function studioImage(photo: Blob, tone: 'dark' | 'light' | undefined, s: Settings = getSettings()): Promise<Blob> {
+  const bg = tone === 'dark' ? 'hellen beigen' : tone === 'light' ? 'dunklen anthrazitfarbenen' : 'neutralen hellgrauen';
+  const prompt = `Zeige genau dieses Kleidungsstück glatt und faltenfrei, flach ausgelegt und zentriert, als sauberes Produktfoto auf einfarbigem ${bg} Hintergrund. Behalte Farbe, Schnitt, Logos, Prints und Details exakt bei und erfinde nichts dazu. Keine weiteren Gegenstände, kein Mensch.`;
+  const data = await callGemini(IMAGE_MODEL, {
+    contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: photo.type || 'image/png', data: await blobToBase64(photo) } }] }],
+    generationConfig: { responseModalities: ['IMAGE', 'TEXT'] },
+  }, s);
+  const parts: any[] = data?.candidates?.[0]?.content?.parts ?? [];
+  const img = parts.map(p => p.inlineData ?? p.inline_data).find(Boolean);
+  if (!img?.data) throw new Error('Gemini hat kein Bild geliefert, bitte später erneut versuchen.');
+  return base64ToBlob(img.data, img.mimeType ?? img.mime_type ?? 'image/png');
 }
 
 const stripFences = (t: string) => t.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');

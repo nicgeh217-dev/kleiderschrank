@@ -115,3 +115,22 @@ describe('analyzeMultiple', () => {
     await expect(analyzeMultiple(photo, S)).rejects.toThrow(/keine Teile/);
   });
 });
+
+import { studioImage } from '../src/gemini';
+describe('studioImage', () => {
+  it('returns the generated image from inlineData and targets the image model', async () => {
+    const f = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: 'ok' }, { inlineData: { mimeType: 'image/png', data: btoa('PNGDATA') } }] } }] }) });
+    vi.stubGlobal('fetch', f);
+    const b = await studioImage(photo, 'dark', S);
+    expect(b.type).toBe('image/png');
+    expect(b.size).toBe(7);
+    expect(f.mock.calls[0][0]).toContain('image');
+  });
+  it('throws a clear error when no image comes back', async () => {
+    vi.stubGlobal('fetch', reply('nur Text'));
+    await expect(studioImage(photo, undefined, S)).rejects.toThrow(/kein Bild/);
+  });
+  it('throws without api key', async () => {
+    await expect(studioImage(photo, undefined, { apiKey: '', model: 'm' })).rejects.toThrow(/Key/);
+  });
+});

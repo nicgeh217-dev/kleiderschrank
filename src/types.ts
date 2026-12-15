@@ -17,6 +17,8 @@ export interface Item {
   estimated: boolean;
   /** Freisteller; fehlt bei Teilen, die ohne Foto angelegt wurden */
   cutout?: Blob;
+  /** Helligkeit des Kleidungsstücks; bestimmt den Hintergrund der Kachel */
+  tone?: 'dark' | 'light';
   notes?: string;
 }
 

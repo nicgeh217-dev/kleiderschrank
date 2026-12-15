@@ -1,9 +1,10 @@
 import { deleteItem, listItems, newId, saveItem } from '../db';
-import { analyzeByName, analyzeGarment, analyzeMultiple, type GarmentGuess } from '../gemini';
+import { analyzeByName, analyzeGarment, analyzeMultiple, studioImage, type GarmentGuess } from '../gemini';
+import { toneOf } from '../tone';
 import { makeCutout } from '../cutout';
-import { cropBox, downscale } from '../image';
+import { cropBox, downscale, flatten } from '../image';
 import { backupAgeDays } from '../backup';
-import { field, fmtDims, fmtG, h, icon, itemImg, numInput } from './dom';
+import { field, fmtDims, fmtG, h, icon, itemImg, numInput, toneClass } from './dom';
 import type { Category, Item } from '../types';
 
 const CATS: [Category, string][] = [['top', 'Oberteil'], ['bottom', 'Hose'], ['outer', 'Jacke oder Pullover'],
@@ -44,13 +45,14 @@ export function mountCloset(root: HTMLElement): void {
 
   async function refresh() {
     const all = await listItems();
+    for (const i of all) if (i.cutout && !i.tone) { try { i.tone = await toneOf(i.cutout); if (i.tone) await saveItem(i); } catch { /* ohne Ton bleibt der neutrale Grund */ } }
     const used = CATS.filter(([c]) => all.some(i => i.category === c));
     filters.replaceChildren(...(used.length > 1 ? [['all', 'Alle'] as [Category | 'all', string], ...used] : []).map(([c, l]) =>
       h('button', { class: 'chip' + (cat === c ? ' active' : ''), onclick: () => { cat = c; void refresh(); } }, l)));
     const items = all.filter(i => (cat === 'all' || i.category === cat) && (!query || `${i.name} ${i.brand ?? ''}`.toLowerCase().includes(query)));
     count.textContent = all.length ? (items.length === all.length ? `${all.length} ${all.length === 1 ? 'Teil' : 'Teile'}` : `${items.length} von ${all.length} Teilen`) : '';
     grid.replaceChildren(...items.map(i => h('figure', { class: 'tile', onclick: () => edit(i) },
-      h('div', { class: 'thumb' }, itemImg(i)),
+      h('div', { class: 'thumb' + toneClass(i) }, itemImg(i)),
       h('div', { class: 'name' }, i.name),
       h('div', { class: 'mono' }, fmtDims(i.foldedDims)),
       h('div', { class: 'mono' }, `${fmtG(i.weightG)}${i.estimated ? ' · geschätzt' : ''}`))));
@@ -71,7 +73,7 @@ export function mountCloset(root: HTMLElement): void {
     edit({
       id: newId(), name: guess?.name ?? '', brand: guess?.brand, category: guess?.category ?? 'top',
       foldedDims: guess?.foldedDims ?? { w: 0, d: 0, h: 0 }, weightG: guess?.weightG ?? 0,
-      compressible: guess?.compressible ?? false, estimated: !!guess, cutout,
+      compressible: guess?.compressible ?? false, estimated: !!guess, cutout, tone: await toneOf(cutout).catch(() => undefined),
     }, true);
   }
 
@@ -88,7 +90,7 @@ export function mountCloset(root: HTMLElement): void {
         let img: Blob | undefined;
         try { img = g.box ? await cropBox(small, g.box) : undefined; if (img) img = await makeCutout(img); } catch { /* Ausschnitt bleibt, wie er ist */ }
         found.push({ id: newId(), name: g.name, brand: g.brand, category: g.category, foldedDims: g.foldedDims,
-          weightG: g.weightG, compressible: g.compressible, estimated: true, cutout: img });
+          weightG: g.weightG, compressible: g.compressible, estimated: true, cutout: img, tone: img ? await toneOf(img).catch(() => undefined) : undefined });
       }
       status.textContent = ''; review(found);
     } catch (e) { status.className = 'error'; status.textContent = (e as Error).message; }
@@ -102,7 +104,7 @@ export function mountCloset(root: HTMLElement): void {
         h('div', { style: 'display:flex;align-items:center;gap:12px;min-width:0;flex:1' },
           h('input', { type: 'checkbox', checked: true, style: 'width:20px;height:20px;accent-color:var(--accent)', onchange: (e: Event) => {
             (e.target as HTMLInputElement).checked ? on.add(i.id) : on.delete(i.id); } }),
-          h('div', { class: 'thumb', style: 'width:56px;flex:none;padding:4px' }, itemImg(i, 24)),
+          h('div', { class: 'thumb' + toneClass(i), style: 'width:56px;flex:none;padding:4px' }, itemImg(i, 24)),
           h('div', { style: 'min-width:0' },
             h('input', { type: 'text', value: i.name, style: 'height:36px', oninput: (e: Event) => (i.name = (e.target as HTMLInputElement).value) }),
             h('div', { class: 'mono' }, `${fmtDims(i.foldedDims)} · ${fmtG(i.weightG)}`))))),
@@ -114,7 +116,7 @@ export function mountCloset(root: HTMLElement): void {
         h('button', { onclick: () => mountCloset(root) }, 'Abbrechen')));
   }
 
-  function edit(i: Item, isNew = false) {
+  function edit(i: Item, isNew = false, hint = '') {
     const it = { ...i, foldedDims: { ...i.foldedDims } };
     const err = h('p', { class: 'error' });
     const name = h('input', { type: 'text', value: it.name, oninput: (e: Event) => (it.name = (e.target as HTMLInputElement).value) });
@@ -139,12 +141,23 @@ export function mountCloset(root: HTMLElement): void {
         edit(it, isNew);
       } catch (e) { estName.disabled = false; estName.textContent = 'Maße per KI schätzen'; err.textContent = (e as Error).message; }
     } }, 'Maße per KI schätzen');
+    const studio = h('button', { onclick: async () => {
+      err.textContent = ''; studio.disabled = true; studio.textContent = 'Studio-Bild wird erstellt …';
+      try {
+        let img = await studioImage(await flatten(it.cutout!), it.tone);
+        try { img = await makeCutout(img); } catch { /* Bild bleibt mit seinem Hintergrund */ }
+        it.cutout = img; it.tone = await toneOf(img).catch(() => undefined);
+        edit(it, isNew, 'Studio-Bild erstellt. Mit Speichern übernimmst du es, mit Abbrechen bleibt das Original.');
+      } catch (e) { studio.disabled = false; studio.textContent = 'Studio-Bild (KI)'; err.textContent = (e as Error).message; }
+    } }, 'Studio-Bild (KI)');
     const templates = !it.cutout && isNew ? h('div', {}, h('h3', {}, 'Vorlage'),
       h('div', { class: 'chips' }, ...TEMPLATES.map(t => h('button', { class: 'chip', onclick: () =>
         edit({ ...it, ...t, estimated: true, foldedDims: { ...t.foldedDims } }, true) }, t.name)))) : '';
     root.replaceChildren(
       h('h2', {}, isNew ? 'Neues Teil' : 'Teil bearbeiten'),
-      h('div', { class: 'stage' }, itemImg(it, 64)),
+      h('div', { class: 'stage' + toneClass(it) }, itemImg(it, 64)),
+      it.cutout ? studio : '',
+      hint ? h('p', { class: 'hint' }, hint) : '',
       templates,
       it.estimated ? h('p', { class: 'hint' }, 'Maße und Gewicht sind KI-Schätzungen, bitte prüfen') : '',
       field('Name', name), field('Marke', brand), field('Kategorie', cat),

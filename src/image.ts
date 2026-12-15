@@ -24,3 +24,27 @@ export async function cropBox(photo: Blob, box: [number, number, number, number]
   bmp.close();
   return new Promise((res, rej) => canvas.toBlob(b => (b ? res(b) : rej(new Error('Ausschnitt fehlgeschlagen.'))), 'image/png'));
 }
+
+const toPng = (c: HTMLCanvasElement, type = 'image/png') =>
+  new Promise<Blob>((res, rej) => c.toBlob(b => (b ? res(b) : rej(new Error('Bild konnte nicht aufbereitet werden.'))), type, 0.92));
+
+/** Mildert Knitter und hebt Schatten leicht an: weichgezeichnete Kopie wird nur über den sichtbaren Stoff gelegt. */
+export async function polish(png: Blob): Promise<Blob> {
+  const bmp = await createImageBitmap(png);
+  const mk = () => { const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; return c; };
+  const soft = mk(); const sc = soft.getContext('2d')!; sc.filter = 'blur(3px)'; sc.drawImage(bmp, 0, 0);
+  const mid = mk(); const m = mid.getContext('2d')!;
+  m.drawImage(bmp, 0, 0); m.globalCompositeOperation = 'source-atop'; m.globalAlpha = 0.4; m.drawImage(soft, 0, 0);
+  const fin = mk(); const f = fin.getContext('2d')!; f.filter = 'brightness(1.08) contrast(0.94) saturate(1.05)'; f.drawImage(mid, 0, 0);
+  bmp.close();
+  return toPng(fin);
+}
+
+/** Legt ein transparentes Bild auf eine Hintergrundfarbe, z. B. bevor es an die KI geht. */
+export async function flatten(png: Blob, color = '#808080'): Promise<Blob> {
+  const bmp = await createImageBitmap(png);
+  const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+  const x = c.getContext('2d')!; x.fillStyle = color; x.fillRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0);
+  bmp.close();
+  return toPng(c, 'image/jpeg');
+}

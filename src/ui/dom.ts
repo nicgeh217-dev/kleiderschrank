@@ -48,3 +48,6 @@ export function icon(name: keyof typeof ICONS, size = 18): SVGSVGElement {
 /** Freisteller oder, bei Teilen ohne Foto, ein ruhiges Platzhalter-Icon */
 export const itemImg = (i: { cutout?: Blob; name: string }, size = 40): Node =>
   i.cutout ? h('img', { src: imgUrl(i.cutout), alt: i.name }) : icon('package', size);
+
+/** Dunkle Kleidung liegt auf hellem Grund, helle auf dunklem */
+export const toneClass = (i: { tone?: string }) => (i.tone === 'dark' ? ' g-dark' : i.tone === 'light' ? ' g-light' : '');

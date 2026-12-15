@@ -118,3 +118,10 @@ input[type=number] { font-variant-numeric: tabular-nums; }
   .grid { grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); }
 }
 .thumb svg, .stage svg { stroke: var(--muted); }
+
+/* Bilder immer in den Rahmen einpassen, egal wie groß das Foto ist */
+.thumb, .stage { position: relative; overflow: hidden; }
+.thumb img, .stage img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; padding: inherit; box-sizing: border-box; object-fit: contain; }
+.thumb.g-dark, .stage.g-dark { background: #e8e1d4; }
+.thumb.g-light, .stage.g-light { background: #2b2926; }
+.g-dark svg { stroke: #7b7266; }
