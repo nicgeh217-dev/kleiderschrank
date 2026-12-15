@@ -5,7 +5,7 @@ import { planPacking, suggestItems } from '../gemini';
 import { distribute } from '../distribute';
 import type { PackPlan } from '../plan';
 import type { PackList } from '../types';
-import { field, fmtDims, fmtG, fmtNum, h, imgUrl } from './dom';
+import { field, fmtDims, fmtG, fmtNum, h, itemImg } from './dom';
 
 function gauge(label: string, used: number, max: number, unit: string) {
   const pct = max > 0 ? used / max : 0;
@@ -56,7 +56,7 @@ export async function mountPack(root: HTMLElement): Promise<void> {
     const t = h('figure', { class: 'tile', 'aria-pressed': 'false', onclick: () => {
       picked.has(i.id) ? picked.delete(i.id) : picked.add(i.id);
       paintTiles(); invalidate(); check();
-    } }, h('div', { class: 'thumb' }, h('img', { src: imgUrl(i.cutout), alt: '' })),
+    } }, h('div', { class: 'thumb' }, itemImg(i)),
       h('div', { class: 'name' }, i.name), h('div', { class: 'mono' }, fmtDims(i.foldedDims)), h('div', { class: 'mono' }, fmtG(i.weightG)));
     tileEls.set(i.id, t);
     return t;
@@ -146,7 +146,7 @@ export async function mountPack(root: HTMLElement): Promise<void> {
           await persist(); renderPlan();
         } }, h('div', { class: 'n' }, isDone ? '✓' : String(s.order)),
           h('div', {}, h('div', { class: 'tech' }, t?.name ?? s.technique), h('div', { class: 'mono' }, s.placement),
-            h('div', { class: 'thumbs' }, ...s.itemIds.filter(id => byId.has(id)).map(id => h('div', { class: 'thumb', title: byId.get(id)!.name }, h('img', { src: imgUrl(byId.get(id)!.cutout), alt: byId.get(id)!.name })))),
+            h('div', { class: 'thumbs' }, ...s.itemIds.filter(id => byId.has(id)).map(id => h('div', { class: 'thumb', title: byId.get(id)!.name }, itemImg(byId.get(id)!, 28)))),
             h('p', { class: 'hint' }, (t?.description ?? '') + (s.note ? ' ' + s.note : ''))));
       }));
   }

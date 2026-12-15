@@ -17,8 +17,8 @@ describe('backup', () => {
     const r = await importBackup(file);
     expect(r).toEqual({ items: expect.any(Number), suitcases: expect.any(Number), packlists: expect.any(Number) });
     const got = (await listItems()).find(i => i.id === 'bk1')!;
-    expect(got.cutout.size).toBe(5);
-    expect(got.cutout.type).toBe('image/png');
+    expect(got.cutout?.size).toBe(5);
+    expect(got.cutout?.type).toBe('image/png');
     expect((await listSuitcases()).find(s => s.id === 'bks')!.photos[0].size).toBe(5);
   });
   it('never contains the api key', async () => {
@@ -63,5 +63,18 @@ describe('backup with packlists', () => {
     expect(backupAgeDays(Date.now(), st)).toBeNull();
     mem['last_backup'] = String(Date.now() - 3 * 86400000);
     expect(backupAgeDays(Date.now(), st)).toBe(3);
+  });
+});
+
+describe('items without photo', () => {
+  it('round-trips an item that has no cutout', async () => {
+    const { cutout, ...bare } = item; void cutout;
+    await saveItem({ ...bare, id: 'nophoto', name: 'Rasierer' } as Item);
+    const file = await exportBackup();
+    await deleteItem('nophoto');
+    await importBackup(file);
+    const got = (await listItems()).find(i => i.id === 'nophoto')!;
+    expect(got.cutout?.size).toBeUndefined();
+    expect(got.name).toBe('Rasierer');
   });
 });

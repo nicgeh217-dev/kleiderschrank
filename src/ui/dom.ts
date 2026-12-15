@@ -33,6 +33,7 @@ const ICONS = {
   camera: '<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3z"/><circle cx="12" cy="13" r="3"/>',
   search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/>',
+  package: '<path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
 } as const;
 export function icon(name: keyof typeof ICONS, size = 18): SVGSVGElement {
@@ -43,3 +44,7 @@ export function icon(name: keyof typeof ICONS, size = 18): SVGSVGElement {
   s.innerHTML = ICONS[name];
   return s;
 }
+
+/** Freisteller oder, bei Teilen ohne Foto, ein ruhiges Platzhalter-Icon */
+export const itemImg = (i: { cutout?: Blob; name: string }, size = 40): Node =>
+  i.cutout ? h('img', { src: imgUrl(i.cutout), alt: i.name }) : icon('package', size);

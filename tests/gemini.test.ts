@@ -75,3 +75,43 @@ describe('analyzeSuitcase', () => {
     await expect(analyzeSuitcase({ modelName: 'x' }, S)).rejects.toThrow(/unvollständig/);
   });
 });
+
+import { analyzeByName } from '../src/gemini';
+describe('analyzeByName', () => {
+  it('estimates from the name without any image', async () => {
+    const f = reply(JSON.stringify({ name: 'Rasierer', category: 'toiletry', foldedDims: { w: 15, d: 8, h: 5 }, weightG: 250, compressible: false }));
+    vi.stubGlobal('fetch', f);
+    const g = await analyzeByName('Braun Series 7', S);
+    expect(g.weightG).toBe(250);
+    expect(JSON.stringify(JSON.parse(f.mock.calls[0][1].body))).not.toContain('inline_data');
+    expect(JSON.stringify(JSON.parse(f.mock.calls[0][1].body))).toContain('Braun Series 7');
+  });
+  it('throws without a name', async () => {
+    await expect(analyzeByName('  ', S)).rejects.toThrow(/Name/);
+  });
+});
+
+import { analyzeMultiple } from '../src/gemini';
+describe('analyzeMultiple', () => {
+  const one = (name: string, box?: number[]) => ({ name, category: 'underwear', foldedDims: { w: 10, d: 8, h: 4 }, weightG: 120, compressible: true, ...(box ? { box } : {}) });
+  it('returns every valid item with its box', async () => {
+    vi.stubGlobal('fetch', reply(JSON.stringify([one('5 Paar Socken', [100, 50, 400, 300]), one('3 Unterhosen', [500, 500, 900, 900])])));
+    const r = await analyzeMultiple(photo, S);
+    expect(r).toHaveLength(2);
+    expect(r[0].box).toEqual([100, 50, 400, 300]);
+  });
+  it('accepts an object with an items array and strips fences', async () => {
+    vi.stubGlobal('fetch', reply('```json\n' + JSON.stringify({ items: [one('Socken')] }) + '\n```'));
+    expect((await analyzeMultiple(photo, S))[0].name).toBe('Socken');
+  });
+  it('skips invalid entries and ignores a malformed box', async () => {
+    vi.stubGlobal('fetch', reply(JSON.stringify([{ name: 'kaputt' }, one('Gürtel', [1, 2, 3])])));
+    const r = await analyzeMultiple(photo, S);
+    expect(r).toHaveLength(1);
+    expect(r[0].box).toBeUndefined();
+  });
+  it('throws when nothing usable was found', async () => {
+    vi.stubGlobal('fetch', reply(JSON.stringify([{ name: 'kaputt' }])));
+    await expect(analyzeMultiple(photo, S)).rejects.toThrow(/keine Teile/);
+  });
+});

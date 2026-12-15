@@ -15,7 +15,7 @@ export async function exportBackup(): Promise<Blob> {
   const data = {
     packlists,
     version: VERSION, exportedAt: new Date().toISOString(),
-    items: await Promise.all(items.map(async i => ({ ...i, cutout: await enc(i.cutout) }))),
+    items: await Promise.all(items.map(async i => ({ ...i, cutout: i.cutout ? await enc(i.cutout) : undefined }))),
     suitcases: await Promise.all(suitcases.map(async s => ({ ...s, photos: await Promise.all(s.photos.map(enc)) }))),
   };
   try { localStorage.setItem(LAST, String(Date.now())); } catch { /* kein Storage (Tests) */ }
@@ -39,9 +39,9 @@ export async function importBackup(file: Blob): Promise<{ items: number; suitcas
   if (!Array.isArray(data.items) || !Array.isArray(data.suitcases)) throw new Error('Backup ist unvollständig.');
 
   const items: Item[] = data.items.map((i: any) => {
-    if (typeof i?.id !== 'string' || typeof i.name !== 'string' || !isDims(i.foldedDims) || typeof i.weightG !== 'number' || !isImg(i.cutout))
+    if (typeof i?.id !== 'string' || typeof i.name !== 'string' || !isDims(i.foldedDims) || typeof i.weightG !== 'number' || (i.cutout !== undefined && i.cutout !== null && !isImg(i.cutout)))
       throw new Error('Backup enthält ein unvollständiges Teil.');
-    return { ...i, cutout: dec(i.cutout) };
+    return { ...i, cutout: i.cutout ? dec(i.cutout) : undefined };
   });
   const suitcases: Suitcase[] = data.suitcases.map((s: any) => {
     if (typeof s?.id !== 'string' || typeof s.name !== 'string' || !isDims(s.inner) || !Array.isArray(s.photos) || !s.photos.every(isImg) || !Array.isArray(s.aids))

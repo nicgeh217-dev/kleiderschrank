@@ -15,7 +15,8 @@ export interface Item {
   weightG: number;
   compressible: boolean;
   estimated: boolean;
-  cutout: Blob;
+  /** Freisteller; fehlt bei Teilen, die ohne Foto angelegt wurden */
+  cutout?: Blob;
   notes?: string;
 }
 

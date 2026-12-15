@@ -48,18 +48,57 @@ async function generate(prompt: string, images: Blob[], s: Settings, search = fa
 const stripFences = (t: string) => t.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
 const CATEGORIES: Category[] = ['top', 'bottom', 'outer', 'shoes', 'underwear', 'accessory', 'toiletry', 'other'];
 
+const GUESS_FORMAT = `Antworte nur mit JSON: {"name": string, "brand"?: string, "category": one of ${CATEGORIES.join('|')}, "foldedDims": {"w": number, "d": number, "h": number}, "weightG": number, "compressible": boolean}. compressible=true für weiche Stoffe wie Pullover, Jacken, Shirts.`;
+
+export async function analyzeByName(name: string, s: Settings = getSettings()): Promise<GarmentGuess> {
+  if (!name.trim()) throw new Error('Bitte zuerst einen Namen eingeben.');
+  return parseGuess(await generate(`Schätze für den Gegenstand "${name.trim()}" (Reisegepäck) das Packmaß in cm (w=Breite, d=Tiefe, h=Höhe) und das Gewicht in Gramm. Nimm typische Werte des Modells, falls es ein bekanntes ist. ${GUESS_FORMAT}`, [], s));
+}
+
 export async function analyzeGarment(photo: Blob, s: Settings = getSettings()): Promise<GarmentGuess> {
   const prompt = `Analysiere dieses Kleidungsstück. Erkenne die Marke, falls sichtbar. Schätze das GEFALTETE Packmaß in cm (w=Breite, d=Tiefe, h=Höhe) und das Gewicht in Gramm.
-Antworte nur mit JSON: {"name": string, "brand"?: string, "category": one of ${CATEGORIES.join('|')}, "foldedDims": {"w": number, "d": number, "h": number}, "weightG": number, "compressible": boolean}. compressible=true für weiche Stoffe wie Pullover, Jacken, Shirts.`;
-  const raw = await generate(prompt, [photo], s);
-  let g: Partial<GarmentGuess>;
-  try { g = JSON.parse(stripFences(raw)); } catch { throw new Error('Antwort von Gemini war kein gültiges JSON.'); }
-  const d = g.foldedDims;
-  if (!g.name || !g.category || !d || !(d.w > 0) || !(d.d > 0) || !(d.h > 0) || !(Number(g.weightG) > 0) || typeof g.compressible !== 'boolean') {
-    throw new Error('Gemini-Antwort unvollständig: bitte Werte manuell eintragen.');
-  }
+${GUESS_FORMAT}`;
+  return parseGuess(await generate(prompt, [photo], s));
+}
+
+function validGuess(g: any): GarmentGuess | null {
+  const d = g?.foldedDims;
+  if (!g?.name || !g.category || !d || !(d.w > 0) || !(d.d > 0) || !(d.h > 0) || !(Number(g.weightG) > 0) || typeof g.compressible !== 'boolean') return null;
   if (!CATEGORIES.includes(g.category)) g.category = 'other';
   return g as GarmentGuess;
+}
+
+function parseGuess(raw: string): GarmentGuess {
+  let g: unknown;
+  try { g = JSON.parse(stripFences(raw)); } catch { throw new Error('Antwort von Gemini war kein gültiges JSON.'); }
+  const v = validGuess(g);
+  if (!v) throw new Error('Gemini-Antwort unvollständig: bitte Werte manuell eintragen.');
+  return v;
+}
+
+/** box = [ymin, xmin, ymax, xmax], normalisiert auf 0-1000 */
+export type Box = [number, number, number, number];
+export type MultiGuess = GarmentGuess & { box?: Box };
+
+export async function analyzeMultiple(photo: Blob, s: Settings = getSettings()): Promise<MultiGuess[]> {
+  const prompt = `Erkenne ALLE einzelnen Kleidungsstücke und Gegenstände auf diesem Foto. Gleichartige Kleinteile (Socken, Unterwäsche, gleiche T-Shirts) fasse zu EINEM Eintrag zusammen, mit Anzahl im Namen (z. B. "5 Paar Socken") und dem Gesamt-Packmaß und -Gewicht dieses Stapels. Schätze das GEFALTETE Packmaß in cm und das Gewicht in Gramm.
+Antworte nur mit einem JSON-Array. Jedes Element: {"name": string, "brand"?: string, "category": one of ${CATEGORIES.join('|')}, "foldedDims": {"w": number, "d": number, "h": number}, "weightG": number, "compressible": boolean, "box": [ymin, xmin, ymax, xmax]} wobei box den Eintrag im Foto umschließt, normiert auf 0-1000.`;
+  let data: any;
+  try { data = JSON.parse(stripFences(await generate(prompt, [photo], s))); } catch (e) {
+    if ((e as Error).message.startsWith('Gemini')) throw e;
+    throw new Error('Antwort von Gemini war kein gültiges JSON.');
+  }
+  const list: unknown[] = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : [];
+  const out: MultiGuess[] = [];
+  for (const raw of list as any[]) {
+    const g = validGuess(raw) as MultiGuess | null;
+    if (!g) continue;
+    const b = raw.box;
+    if (Array.isArray(b) && b.length === 4 && b.every((n: unknown) => typeof n === 'number')) g.box = b as Box; else delete g.box;
+    out.push(g);
+  }
+  if (!out.length) throw new Error('Gemini hat keine Teile auf dem Foto erkannt.');
+  return out;
 }
 
 export async function planPacking(items: Item[], suitcase: Suitcase, s: Settings = getSettings()): Promise<PackPlan> {

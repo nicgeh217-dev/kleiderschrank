@@ -10,3 +10,17 @@ export async function downscale(file: Blob, maxEdge = 1280): Promise<Blob> {
   return new Promise((res, rej) =>
     canvas.toBlob(b => (b ? res(b) : rej(new Error('Bild konnte nicht verkleinert werden.'))), 'image/jpeg', 0.9));
 }
+
+/** Schneidet eine Box (ymin, xmin, ymax, xmax; 0-1000) mit etwas Rand aus dem Foto aus. */
+export async function cropBox(photo: Blob, box: [number, number, number, number], pad = 0.04): Promise<Blob> {
+  const bmp = await createImageBitmap(photo);
+  const [y0, x0, y1, x1] = box.map(v => Math.min(1000, Math.max(0, v)) / 1000);
+  const x = Math.max(0, (x0 - pad) * bmp.width), y = Math.max(0, (y0 - pad) * bmp.height);
+  const w = Math.max(8, Math.min(bmp.width - x, (x1 - x0 + 2 * pad) * bmp.width));
+  const h = Math.max(8, Math.min(bmp.height - y, (y1 - y0 + 2 * pad) * bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w); canvas.height = Math.round(h);
+  canvas.getContext('2d')!.drawImage(bmp, x, y, w, h, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  return new Promise((res, rej) => canvas.toBlob(b => (b ? res(b) : rej(new Error('Ausschnitt fehlgeschlagen.'))), 'image/png'));
+}
