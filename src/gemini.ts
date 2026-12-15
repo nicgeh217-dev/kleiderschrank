@@ -22,6 +22,13 @@ export function setSettings(s: Settings): void {
   localStorage.setItem(IMG_MODEL, s.imageModel?.trim() || IMAGE_MODEL);
 }
 
+export const FALLBACK_MODEL = 'gemini-2.5-flash-lite';
+class LimitError extends Error {}
+type FallbackListener = (from: string, to: string) => void;
+let onFallback: FallbackListener | null = null;
+/** Die Oberfläche wird informiert, wenn auf das sparsamere Modell ausgewichen wird. */
+export function setFallbackListener(fn: FallbackListener | null): void { onFallback = fn; }
+
 async function callGemini(model: string, body: unknown, s: Settings): Promise<any> {
   if (!s.apiKey) throw new Error('Gemini-Key fehlt: bitte unter Einstellungen eintragen.');
   let res: Response;
@@ -34,7 +41,7 @@ async function callGemini(model: string, body: unknown, s: Settings): Promise<an
   let detail = '';
   if (!res.ok) { try { detail = String((await res.json())?.error?.message ?? '').slice(0, 200); } catch { /* keine Details */ } }
   const why = detail ? ` Google sagt: ${detail}` : '';
-  if (res.status === 429) throw new Error(`Gemini-Limit erreicht (Modell ${model}). Warte eine Minute oder prüfe dein Kontingent.${why}`);
+  if (res.status === 429 || res.status === 503) throw new LimitError(`Gemini-Limit erreicht (Modell ${model}). Warte eine Minute oder prüfe dein Kontingent.${why}`);
   if (!res.ok) throw new Error(`Gemini-Fehler (HTTP ${res.status}).${why}`);
   return res.json();
 }
@@ -42,9 +49,15 @@ async function callGemini(model: string, body: unknown, s: Settings): Promise<an
 async function generate(prompt: string, images: Blob[], s: Settings, search = false): Promise<string> {
   const parts: unknown[] = [{ text: prompt }];
   for (const img of images) parts.push({ inline_data: { mime_type: img.type || 'image/jpeg', data: await blobToBase64(img) } });
-  const data = await callGemini(s.model, search
+  const body = search
     ? { contents: [{ parts }], tools: [{ google_search: {} }] }
-    : { contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } }, s);
+    : { contents: [{ parts }], generationConfig: { responseMimeType: 'application/json' } };
+  let data: any;
+  try { data = await callGemini(s.model, body, s); } catch (e) {
+    if (!(e instanceof LimitError) || s.model === FALLBACK_MODEL) throw e;
+    onFallback?.(s.model, FALLBACK_MODEL);
+    data = await callGemini(FALLBACK_MODEL, body, s);
+  }
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
   if (typeof text !== 'string') throw new Error('Gemini hat keine Antwort geliefert.');
   return text;

@@ -3,6 +3,7 @@ import { mountCloset } from './closet';
 import { mountSuitcase } from './suitcase';
 import { mountPack } from './pack';
 import { mountSettings } from './settings';
+import { setFallbackListener } from '../gemini';
 
 export function mountApp(root: HTMLElement): void {
   let content = h('main', {});
@@ -20,4 +21,12 @@ export function mountApp(root: HTMLElement): void {
   }
   root.replaceChildren(h('nav', {}, h('div', { class: 'inner' }, ...buttons)), content);
   select(0);
+
+  let toastTimer: number | undefined;
+  setFallbackListener((from, to) => {
+    document.querySelector('.toast')?.remove();
+    const t = h('div', { class: 'toast', role: 'status' }, `Limit bei ${from}: weiter mit ${to}`);
+    document.body.append(t);
+    clearTimeout(toastTimer); toastTimer = window.setTimeout(() => t.remove(), 6000);
+  });
 }

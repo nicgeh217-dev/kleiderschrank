@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { analyzeGarment, planPacking } from '../src/gemini';
+import { analyzeGarment, planPacking, setFallbackListener } from '../src/gemini';
 import type { Item, Suitcase } from '../src/types';
 
 const S = { apiKey: 'k', model: 'm' };
@@ -136,9 +136,9 @@ describe('studioImage', () => {
 });
 
 describe('error details', () => {
-  it('includes the model and Google message on 429', async () => {
+  it('includes the last tried model and Google message on 429', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 429, json: async () => ({ error: { message: 'Quota exceeded for metric' } }) }));
-    await expect(analyzeGarment(photo, S)).rejects.toThrow(/Modell m.*Quota exceeded/);
+    await expect(analyzeGarment(photo, S)).rejects.toThrow(/Modell gemini-2.5-flash-lite.*Quota exceeded/);
   });
   it('uses the configured image model', async () => {
     const f = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: btoa('x') } }] } }] }) });
@@ -164,5 +164,42 @@ describe('size reference', () => {
     const f = reply(JSON.stringify(guess)); vi.stubGlobal('fetch', f);
     await analyzeGarment(photo, S);
     expect(f.mock.calls[0][1].body).not.toContain('Größenreferenz');
+  });
+});
+
+describe('model fallback', () => {
+  const ok = { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: JSON.stringify(guess) }] } }] }) };
+  const limit = (status = 429) => ({ ok: false, status, json: async () => ({ error: { message: 'quota' } }) });
+  const S2 = { apiKey: 'k', model: 'gemini-2.5-flash' };
+
+  it('retries once on 429 with the lite model and tells the listener', async () => {
+    const f = vi.fn().mockResolvedValueOnce(limit()).mockResolvedValueOnce(ok); vi.stubGlobal('fetch', f);
+    const seen: string[] = []; setFallbackListener((from, to) => seen.push(`${from}>${to}`));
+    const g = await analyzeGarment(photo, S2);
+    expect(g.weightG).toBe(400);
+    expect(f).toHaveBeenCalledTimes(2);
+    expect(f.mock.calls[1][0]).toContain('gemini-2.5-flash-lite');
+    expect(seen).toEqual(['gemini-2.5-flash>gemini-2.5-flash-lite']);
+    setFallbackListener(null);
+  });
+  it('also falls back on 503 (overloaded)', async () => {
+    const f = vi.fn().mockResolvedValueOnce(limit(503)).mockResolvedValueOnce(ok); vi.stubGlobal('fetch', f);
+    await analyzeGarment(photo, S2);
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+  it('gives up with the limit message when the lite model is full too', async () => {
+    const f = vi.fn().mockResolvedValue(limit()); vi.stubGlobal('fetch', f);
+    await expect(analyzeGarment(photo, S2)).rejects.toThrow(/Limit erreicht \(Modell gemini-2.5-flash-lite\)/);
+    expect(f).toHaveBeenCalledTimes(2);
+  });
+  it('does not retry when the lite model is already selected', async () => {
+    const f = vi.fn().mockResolvedValue(limit()); vi.stubGlobal('fetch', f);
+    await expect(analyzeGarment(photo, { apiKey: 'k', model: 'gemini-2.5-flash-lite' })).rejects.toThrow(/Limit erreicht/);
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+  it('does not retry on an invalid key', async () => {
+    const f = vi.fn().mockResolvedValue(limit(401)); vi.stubGlobal('fetch', f);
+    await expect(analyzeGarment(photo, S2)).rejects.toThrow(/Key ungültig/);
+    expect(f).toHaveBeenCalledTimes(1);
   });
 });
