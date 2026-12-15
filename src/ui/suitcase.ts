@@ -5,6 +5,12 @@ import { field, fmtDims, fmtG, h, icon, imgUrl, numInput } from './dom';
 import type { Aid, Suitcase } from '../types';
 
 const MAX_PHOTOS = 6;
+const PRESETS = [
+  { label: 'Handgepäck 55×40×20', inner: { w: 52, d: 37, h: 17 }, emptyWeightG: 2500, maxWeightG: 8000 },
+  { label: 'Kabinentrolley 55×35×23', inner: { w: 50, d: 33, h: 20 }, emptyWeightG: 2800, maxWeightG: 8000 },
+  { label: 'Aufgabegepäck M 66×43×26', inner: { w: 62, d: 40, h: 23 }, emptyWeightG: 3300, maxWeightG: 23000 },
+  { label: 'Aufgabegepäck L 76×50×30', inner: { w: 72, d: 47, h: 27 }, emptyWeightG: 4000, maxWeightG: 23000 },
+];
 const AIDS: [Aid['kind'], string][] = [['vacuum_bag', 'Vakuumbeutel'], ['toiletry_bag', 'Kulturtasche'],
   ['packing_cube', 'Packwürfel'], ['other', 'Sonstiges']];
 
@@ -67,6 +73,9 @@ export function mountSuitcase(root: HTMLElement): void {
       h('div', { class: 'actions', style: 'margin-top:8px' },
         h('button', { onclick: () => extIn.click() }, icon('camera'), 'Foto von außen'), detect),
       extIn, extStatus,
+      h('h3', {}, 'Vorlage'),
+      h('div', { class: 'chips' }, ...PRESETS.map(p => h('button', { class: 'chip', onclick: () => edit({ ...it, name: it.name || p.label, inner: { ...p.inner },
+        emptyWeightG: p.emptyWeightG, maxWeightG: it.maxWeightG || p.maxWeightG }, isNew, 'Typische Werte, bitte Innenmaße und das Gewichtslimit deiner Airline prüfen') }, p.label))),
       h('h3', {}, 'Maße'),
       field('Name', h('input', { type: 'text', value: it.name, oninput: (e: Event) => (it.name = (e.target as HTMLInputElement).value) })),
       h('div', { class: 'row3' },

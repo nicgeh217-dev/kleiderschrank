@@ -1,5 +1,5 @@
 import { deleteItem, listItems, newId, saveItem } from '../db';
-import { analyzeByName, analyzeGarment, analyzeMultiple, studioImage, type GarmentGuess } from '../gemini';
+import { analyzeByName, analyzeGarment, analyzeMultiple, getSettings, studioImage, type GarmentGuess, type Reference } from '../gemini';
 import { toneOf } from '../tone';
 import { makeCutout } from '../cutout';
 import { cropBox, downscale, flatten } from '../image';
@@ -35,12 +35,17 @@ export function mountCloset(root: HTMLElement): void {
   file.setAttribute('capture', 'environment');
   const multiFile = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: () => onMulti() });
   multiFile.setAttribute('capture', 'environment');
+  let reference: Reference = (localStorage.getItem('ref_object') as Reference) || 'none';
+  const refSel = h('select', { onchange: () => { reference = refSel.value as Reference; localStorage.setItem('ref_object', reference); } },
+    h('option', { value: 'none' }, 'Keine'), h('option', { value: 'card' }, 'Bankkarte (85,6 × 54 mm)'), h('option', { value: 'a4' }, 'A4-Blatt'));
+  refSel.value = reference;
   const multiBtn = h('button', { onclick: () => multiFile.click() }, icon('camera'), 'Mehrere Teile');
   root.replaceChildren(
     h('h2', {}, 'Schrank'),
       h('div', { class: 'actions', style: 'margin:12px 0 16px' },
         h('button', { onclick: () => edit({ id: newId(), name: '', category: 'toiletry', foldedDims: { w: 0, d: 0, h: 0 }, weightG: 0, compressible: false, estimated: false }, true) }, icon('plus'), 'Ohne Foto'),
         h('button', { class: 'primary', onclick: () => file.click() }, icon('camera'), 'Mit Foto'), multiBtn, multiFile),
+    field('Größenreferenz im Foto (optional, für genauere Maße)', refSel),
     banner, search, filters, count, file, status, grid);
 
   async function refresh() {
@@ -66,7 +71,7 @@ export function mountCloset(root: HTMLElement): void {
     const small = await downscale(f, 1280);
     let cutout: Blob = small; let note = '';
     let guess: GarmentGuess | null = null;
-    const [c, g] = await Promise.allSettled([makeCutout(small), analyzeGarment(small)]);
+    const [c, g] = await Promise.allSettled([makeCutout(small), analyzeGarment(small, getSettings(), reference)]);
     if (c.status === 'fulfilled') cutout = c.value; else note += 'Freistellen fehlgeschlagen, Originalfoto wird genutzt. ';
     if (g.status === 'fulfilled') guess = g.value; else note += `${(g.reason as Error).message} Bitte Werte manuell eintragen.`;
     status.textContent = note;
@@ -82,7 +87,7 @@ export function mountCloset(root: HTMLElement): void {
     multiFile.value = ''; status.className = 'hint'; status.textContent = 'Teile werden erkannt …';
     try {
       const small = await downscale(f, 1600);
-      const guesses = await analyzeMultiple(small);
+      const guesses = await analyzeMultiple(small, getSettings(), reference);
       const found: Item[] = [];
       for (let k = 0; k < guesses.length; k++) {
         status.textContent = `Freistellen ${k + 1} von ${guesses.length} …`;
